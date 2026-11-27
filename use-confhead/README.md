@@ -12,7 +12,7 @@ You need `uv`, Node 22, and a Hugging Face login that can read `csci566-depthcon
 cd use-confhead/backend
 uv sync
 uv run use-confhead setup          # depth weights, the m1-features-only head, the Fiji LUT files
-uv run use-confhead nuscenes-video ../../datasets/nuscenes/v1.0-mini --scene scene-0061
+uv run use-confhead nuscenes-video ../../datasets/nuscenes/v1.0-mini --scene scene-0061   # video and radar points
 
 cd ../frontend
 npm install && npm run build
@@ -37,13 +37,16 @@ To work on the frontend, run `uv run use-confhead serve` and, in `frontend/`, `n
 
 The backend imports the `confhead` package, so a frame goes through the steps of the cache build: the same resize, the same decoder tap, and the same area average onto the grid of two cells per patch. On a nuScenes image, the features and the disparity match the training cache to rounding error.
 
-A head reads up to four input groups. A camera or a video gives the decoder features and the depth. It gives no temporal spread and no radar, because those need camera poses, a metric fit, and radar points. The app fills those channels with zeros and says so under the head picker.
+A head reads up to four input groups. Every source gives the decoder features and the depth. Radar comes only with a clip that `use-confhead nuscenes-video` wrote: the command stores the radar points of every frame beside the video, and the backend builds the radar channels from them as the training does. At a keyframe, the points and the two radar channels equal the training cache. No source gives temporal spread, which needs camera poses and a metric fit. The app fills a missing group with zeros and says so under the head picker.
 
-| Head | Missing on a live stream | Effect |
+| Head | On a nuScenes clip | On a camera or another video |
 |---|---|---|
-| `m1-features-only` (default) | nothing | Every input is exact |
-| `m1-no-temporal` | radar | Zero radar matches "no radar return" in training |
-| Any head with temporal spread | temporal spread, and radar if it has it | Zero spread does not occur in training, so expect overconfident output |
+| `m1-features-only` (default) | Every input is exact | Every input is exact |
+| `m1-no-temporal` | Every input is exact | Radar is zero, which matches "no radar return" in training |
+| `m2-radar-lidar-fit` | Radar is zero, because a clip carries no lidar for the fit | Radar is zero |
+| Any head with temporal spread | Temporal spread is zero | Temporal spread and radar are zero |
+
+Zero temporal spread does not occur in training, so expect overconfident output from those heads. Between keyframes, a frame takes the radar sweep nearest to it in time and the four before it, per radar.
 
 The confidence shown is `1 - p_error`. "Undo the class weight" subtracts `log(pos_weight)` from the logit, which removes the bias that the weighted training loss adds. The order of the cells stays the same either way.
 

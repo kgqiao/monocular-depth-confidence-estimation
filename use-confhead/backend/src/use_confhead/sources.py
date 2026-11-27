@@ -19,6 +19,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .nuscenes_clip import load_radar, sidecar
 from .paths import VIDEO_DIR, VIDEO_SUFFIXES
 
 PACINGS = ("realtime", "every")
@@ -34,6 +35,7 @@ class Frame:
     image: np.ndarray  # (H, W, 3) BGR
     index: int  # position in the source, from 0
     time: float  # seconds from the start of the source
+    radar: np.ndarray | None = None  # (N, 5) rows of (u, v, z, dt, sweep) in pixels of `image`, when the source has them
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,7 @@ class VideoInfo:
     height: int
     fps: float
     frames: int
+    radar: bool  # a radar file lies beside the video
 
 
 def video_path(name: str) -> Path:
@@ -59,7 +62,7 @@ def probe_video(path: Path) -> VideoInfo | None:
         if not cap.isOpened():
             return None
         return VideoInfo(path.name, int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)),
-                         cap.get(cv2.CAP_PROP_FPS) or DEFAULT_FPS, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)))
+                         cap.get(cv2.CAP_PROP_FPS) or DEFAULT_FPS, int(cap.get(cv2.CAP_PROP_FRAME_COUNT)), sidecar(path).is_file())
     finally:
         cap.release()
 
@@ -159,6 +162,7 @@ class VideoSource:
         self.fps = self._cap.get(cv2.CAP_PROP_FPS) or DEFAULT_FPS
         self.frames: int | None = int(self._cap.get(cv2.CAP_PROP_FRAME_COUNT)) or None
         self._next = 0  # index of the frame the next decode gives
+        self._radar = load_radar(path)
         self._t0 = time.perf_counter()
 
     def _rewind(self) -> None:
@@ -187,7 +191,9 @@ class VideoSource:
             self._rewind()
             return None
         self._next += 1
-        return Frame(image, self._next - 1, (self._next - 1) / self.fps)
+        index = self._next - 1
+        radar = self._radar[index] if self._radar is not None and index < len(self._radar) else None
+        return Frame(image, index, index / self.fps, radar)
 
     def close(self) -> None:
         self._cap.release()

@@ -8,6 +8,7 @@ export interface FrameHeader {
   frame: { index: number; time: number }
   fps: number
   timing: Record<string, number>
+  zero_filled: string[]
 }
 
 export interface Frame {
@@ -16,6 +17,8 @@ export interface Frame {
   depth: Uint8Array
   confidence: Uint8Array
   depthGrid: Uint8Array
+  /** Triples of (u, v, z): the radar points the head used, u and v as fractions of the frame. */
+  radar: Float32Array
 }
 
 type Listener = () => void
@@ -89,7 +92,8 @@ export class Stream {
     }
     this.newest = header.seq
     this.frame?.rgb.close()
-    this.frame = { header, rgb, depth: parts.depth, confidence: parts.confidence, depthGrid: parts.depth_grid }
+    this.frame = { header, rgb, depth: parts.depth, confidence: parts.confidence, depthGrid: parts.depth_grid,
+      radar: new Float32Array(parts.radar.slice().buffer) }
     this.emit()
   }
 }

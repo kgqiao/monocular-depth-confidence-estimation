@@ -38,7 +38,7 @@ export interface Status {
 export interface Options {
   checkpoints: HeadInfo[]
   cameras: { index: number; name: string }[]
-  videos: { name: string; width: number; height: number; fps: number; frames: number }[]
+  videos: { name: string; width: number; height: number; fps: number; frames: number; radar: boolean }[]
   short_sides: number[]
   precisions: string[]
   pacings: string[]

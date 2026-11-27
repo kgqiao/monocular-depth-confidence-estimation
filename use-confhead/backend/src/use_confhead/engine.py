@@ -12,6 +12,7 @@ the header, then the parts the header lists in `parts`, in order:
     depth       w * h bytes, 255 nearest
     confidence  gw * gh bytes, 255 for a p_error of 0
     depth_grid  gw * gh bytes, the depth averaged over each grid cell
+    radar       float32 triples (u, v, z) of the radar points the head used, u and v as fractions of the frame
 """
 
 from __future__ import annotations
@@ -71,13 +72,15 @@ def encode_frame(result: FrameResult, frame: Frame, header: dict) -> bytes:
     if not ok:
         raise RuntimeError("OpenCV could not encode the frame as JPEG")
     parts = {"rgb": jpeg.tobytes(), "depth": result.depth.tobytes(), "confidence": result.confidence.tobytes(),
-             "depth_grid": result.depth_grid.tobytes()}
+             "depth_grid": result.depth_grid.tobytes(),
+             "radar": b"" if result.radar is None else result.radar.astype("<f4").tobytes()}
     h, w = result.depth.shape
     gh, gw = result.confidence.shape
     head = json.dumps({
         "type": "frame", "size": [w, h], "grid": [gw, gh], "parts": [[k, len(v)] for k, v in parts.items()],
         "frame": {"index": frame.index, "time": round(frame.time, 3)},
-        "disparity_range": [round(v, 4) for v in result.disparity_range], **header,
+        "disparity_range": [round(v, 4) for v in result.disparity_range],
+        "zero_filled": list(result.zero_filled), **header,
     }).encode()
     return b"".join([struct.pack("<I", len(head)), head, *parts.values()])
 
@@ -237,7 +240,7 @@ class Engine:
                     if frame is None:
                         continue
                     t1 = time.perf_counter()
-                    result = pipeline.infer(frame.image, settings.short_side, settings.calibrated)
+                    result = pipeline.infer(frame.image, settings.short_side, settings.calibrated, frame.radar)
                     t2 = time.perf_counter()
                     if last is not None:
                         rate = 1.0 / max(t2 - last, 1e-6)

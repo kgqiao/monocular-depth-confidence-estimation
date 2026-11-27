@@ -22,8 +22,6 @@ from pathlib import Path
 
 from .paths import APPDATA, DA2_DIR, LUT_DIR, VIDEO_DIR
 
-NUSCENES_CAMERA_FPS = 12.0
-
 
 def _setup(args: argparse.Namespace) -> None:
     from . import assets
@@ -72,7 +70,8 @@ def _list(args: argparse.Namespace) -> None:
         print(f"  {info.name}  {info.channels} channels ({', '.join(info.groups)}){missing}")
     print("\nvideos")
     for video in list_videos():
-        print(f"  {video.name}  {video.width}x{video.height}  {video.fps:.1f} fps  {video.frames} frames")
+        print(f"  {video.name}  {video.width}x{video.height}  {video.fps:.1f} fps  {video.frames} frames"
+              f"{'  with radar' if video.radar else ''}")
     print("\ncameras")
     for camera in list_cameras():
         print(f"  {camera['index']}  {camera['name']}")
@@ -80,38 +79,21 @@ def _list(args: argparse.Namespace) -> None:
 
 
 def _nuscenes_video(args: argparse.Namespace) -> None:
-    import cv2
+    from confhead.nuscenes import NuScenes
+
+    from .nuscenes_clip import CAMERA_FPS, write_clip
     root = args.dataroot.expanduser()
-    tables = next((p for p in sorted(root.glob("v1.0-*")) if (p / "sample_data.json").is_file()), None)
-    if tables is None:
+    version = next((p.name for p in sorted(root.glob("v1.0-*")) if (p / "sample_data.json").is_file()), None)
+    if version is None:
         sys.exit(f"{root} holds no v1.0-*/sample_data.json; pass the folder that holds samples/ and sweeps/")
-    scenes = {s["token"]: s["name"] for s in json.loads((tables / "scene.json").read_text())}
-    scene_of = {s["token"]: scenes[s["scene_token"]] for s in json.loads((tables / "sample.json").read_text())}
-    by_scene: dict[str, list[tuple[int, str]]] = {}
-    for sd in json.loads((tables / "sample_data.json").read_text()):
-        if Path(sd["filename"]).parts[1] == args.camera:
-            by_scene.setdefault(scene_of[sd["sample_token"]], []).append((sd["timestamp"], sd["filename"]))
-    wanted = args.scene or sorted(by_scene)
-    unknown = [s for s in wanted if s not in by_scene]
+    nusc = NuScenes(root, version)
+    names = [s.name for s in nusc.scenes]
+    unknown = [s for s in args.scene or [] if s not in names]
     if unknown:
-        sys.exit(f"no {args.camera} images for {', '.join(unknown)}; the scenes here: {', '.join(sorted(by_scene))}")
-    VIDEO_DIR.mkdir(parents=True, exist_ok=True)
-    for scene in wanted:
-        files = [root / name for _, name in sorted(by_scene[scene])]
-        files = [f for f in files if f.is_file()]
-        if not files:
-            print(f"{scene}: the image files are not on disk; skipped")
-            continue
-        out = VIDEO_DIR / f"nuscenes-{scene}-{args.camera}.mp4"
-        writer = None
-        for f in files:
-            image = cv2.imread(str(f))
-            if writer is None:
-                h, w = image.shape[:2]
-                writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"mp4v"), NUSCENES_CAMERA_FPS, (w, h))
-            writer.write(image)
-        writer.release()
-        print(f"{out}  {len(files)} frames, {len(files) / NUSCENES_CAMERA_FPS:.0f} s")
+        sys.exit(f"{', '.join(unknown)} not on disk; the scenes here: {', '.join(names)}")
+    for scene in args.scene or names:
+        out, frames, points = write_clip(nusc, scene, args.camera)
+        print(f"{out}  {frames} frames, {frames / CAMERA_FPS:.0f} s, about {points} radar points per frame")
 
 
 def _camera(args: argparse.Namespace) -> None:
@@ -209,7 +191,7 @@ def main(argv: list[str] | None = None) -> None:
 
     sub.add_parser("list", help="print what the app data holds").set_defaults(run=_list)
 
-    video = sub.add_parser("nuscenes-video", help="write the camera images of nuScenes scenes as videos")
+    video = sub.add_parser("nuscenes-video", help="write the camera images of nuScenes scenes as videos, with their radar points")
     video.add_argument("dataroot", type=Path, help="the folder that holds samples/, sweeps/, and v1.0-*/")
     video.add_argument("--scene", nargs="+", help="scene names; every scene when left out")
     video.add_argument("--camera", default="CAM_FRONT")

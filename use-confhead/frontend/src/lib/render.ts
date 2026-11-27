@@ -12,9 +12,20 @@ function sized(canvas: HTMLCanvasElement, width: number, height: number): Canvas
   return canvas.getContext('2d')!
 }
 
-export function drawSource(canvas: HTMLCanvasElement, frame: Frame) {
+export function drawSource(canvas: HTMLCanvasElement, frame: Frame, showRadar = false) {
   const [w, h] = frame.header.size
-  sized(canvas, w, h).drawImage(frame.rgb, 0, 0, w, h)
+  const ctx = sized(canvas, w, h)
+  ctx.drawImage(frame.rgb, 0, 0, w, h)
+  if (!showRadar) return
+  ctx.fillStyle = '#f2b134'
+  ctx.strokeStyle = '#1b2027'
+  ctx.lineWidth = 1
+  for (let i = 0; i < frame.radar.length; i += 3) {
+    ctx.beginPath()
+    ctx.arc(frame.radar[i] * w, frame.radar[i + 1] * h, 3.5, 0, 2 * Math.PI)
+    ctx.fill()
+    ctx.stroke()
+  }
 }
 
 /** The depth through the LUT. With a threshold (0..255), pixels in grid cells of lower confidence are hatched out. */

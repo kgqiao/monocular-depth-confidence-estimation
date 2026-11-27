@@ -3,9 +3,14 @@
 The frame goes through the steps of the cache build: the same resize and
 normalization, the same decoder tap, and the same area average onto the grid.
 The head then reads the channel groups of its training. A camera or a video
-file gives the decoder features and the depth. It gives no temporal spread and
-no radar, because those need camera poses, a metric fit, and radar points, so
-their channels are filled with zeros and named in `HeadInfo.zero_filled`.
+file gives the decoder features and the depth. It gives no temporal spread,
+which needs camera poses and a metric fit, and no radar. Those channels are
+filled with zeros and named in `FrameResult.zero_filled`.
+
+A frame that comes with radar points gets the radar channels of the training:
+the disparity is fitted to the inverse depth of the points, and the residual
+of that fit at each point goes onto the grid. A head whose radar residual
+uses the lidar fit gets zeros, because a video carries no lidar.
 
 Two changes make Depth Anything faster on Apple GPUs, and neither changes the
 method. Attention runs through `scaled_dot_product_attention`, which gives the
@@ -26,10 +31,12 @@ from dataclasses import asdict, dataclass
 import numpy as np
 import torch
 import torch.nn.functional as F
-from confhead.cache.build import resize
+from confhead.cache.build import resize, with_disparity
+from confhead.dataset import radar_channels
 from confhead.depth import IMAGENET_MEAN, IMAGENET_STD, PATCH, FrozenDepthAnything, input_size, pick_device, tap_channels
 from confhead.depth_anything_v2.dinov2_layers.attention import MemEffAttention
 from confhead.head import load_head
+from confhead.items import fit_to_points
 from PIL import Image
 
 from .assets import LocalRun, da2_path
@@ -39,6 +46,7 @@ LIVE_GROUPS = ("features", "depth")
 PRECISIONS = ("fp32", "fp16")
 RANGE_PERCENTILES = (1.0, 99.0)
 RANGE_SMOOTHING = 0.9
+MIN_FIT_POINTS = 20  # temporal.min_fit_points of the training cache, which the radar fit uses too
 
 
 @dataclass(frozen=True)
@@ -46,7 +54,8 @@ class HeadInfo:
     name: str
     channels: int
     groups: tuple[str, ...]
-    zero_filled: tuple[str, ...]  # groups of the head that a live stream cannot give
+    zero_filled: tuple[str, ...]  # groups of the head that a source without radar points cannot give
+    radar_align: str | None  # the fit behind the radar residual, for a head that reads radar
     tau: float
     pos_weight: float
     encoder: str
@@ -67,6 +76,8 @@ class FrameResult:
     depth_grid: np.ndarray  # (gh, gw) uint8, the depth averaged over each grid cell
     disparity_range: tuple[float, float]  # the disparities shown as 0 and 255
     timing: dict[str, float]  # milliseconds per stage
+    zero_filled: tuple[str, ...]  # groups of the head that this frame filled with zeros
+    radar: np.ndarray | None  # (N, 3) rows of (u, v, z) with u and v as fractions of the frame, when the head used them
 
 
 def describe(run: LocalRun) -> HeadInfo:
@@ -78,6 +89,7 @@ def describe(run: LocalRun) -> HeadInfo:
     return HeadInfo(
         name=run.name, channels=fields["in_channels"], groups=groups,
         zero_filled=tuple(g for g in groups if g not in LIVE_GROUPS),
+        radar_align=inputs["radar_cfg"]["align"] if inputs["radar"] else None,
         tau=inputs["labels"]["tau"], pos_weight=float(fields.get("pos_weight") or 1.0),
         encoder=model["encoder"], tap=model["tap"], short_side=model["short_side"],
         patch_multiple=min(grid) // (model["short_side"] // PATCH),
@@ -148,10 +160,26 @@ class Pipeline:
         self._range = (lo, hi)
         return lo, hi
 
+    def _radar_channels(self, radar: np.ndarray | None, disparity: torch.Tensor, image_size: tuple[int, int],
+                        grid_size: tuple[int, int]) -> tuple[np.ndarray, np.ndarray] | None:
+        """The radar residual and validity of the training, or None when this frame cannot give them."""
+        cfg = self._inputs.radar_cfg
+        if radar is None or len(radar) == 0 or cfg.align != "radar":
+            return None
+        points = with_disparity(radar, disparity.cpu().numpy(), image_size)
+        fit = fit_to_points(points, MIN_FIT_POINTS)
+        if fit is None:
+            return None
+        meta = {"grid_size": list(grid_size), "image": {"width": image_size[0], "height": image_size[1]},
+                "fit_radar": fit.to_dict()}
+        return radar_channels(meta, {"radar": points}, cfg)
+
     @torch.inference_mode()
-    def infer(self, frame_bgr: np.ndarray, short_side: int | None = None, calibrated: bool = True) -> FrameResult:
+    def infer(self, frame_bgr: np.ndarray, short_side: int | None = None, calibrated: bool = True,
+              radar: np.ndarray | None = None) -> FrameResult:
         """frame_bgr: (H, W, 3) uint8 as OpenCV reads it. short_side: the model input size, None for the trained one.
 
+        radar: (N, 5) rows of (u, v, z, dt, sweep) in pixels of the frame, for the radar channels.
         calibrated: subtract log(pos_weight) from the logit, which undoes the class weight of the training loss.
         """
         if self.info is None:
@@ -183,8 +211,16 @@ class Pipeline:
             parts.append((disp_grid / mean if mean > 0 else disp_grid)[None])
         if self._inputs.temporal:
             parts.append(zeros[None])
+        zero_filled = [g for g in info.zero_filled if g != "radar"]
+        shown = None
         if self._inputs.radar:
-            parts += [zeros[None], zeros[None]]
+            channels = self._radar_channels(radar, disparity, (width, height), (gw, gh))
+            if channels is None:
+                zero_filled.append("radar")
+                parts += [zeros[None], zeros[None]]
+            else:
+                parts += [torch.from_numpy(c).to(device)[None] for c in channels]
+                shown = (radar[:, :3] / np.array([width, height, 1.0])).astype(np.float32)
         logit = self._head(torch.cat(parts)[None])[0, 0]
         if calibrated:
             logit = logit - math.log(info.pos_weight)
@@ -200,4 +236,5 @@ class Pipeline:
         depth, depth_grid = to_u8(disparity), to_u8(disp_grid)
         t4 = time.perf_counter()
         timing = {"preprocess": t1 - t0, "depth": t2 - t1, "head": t3 - t2, "display": t4 - t3}
-        return FrameResult(rgb, depth, confidence, depth_grid, (lo, hi), {k: v * 1e3 for k, v in timing.items()})
+        return FrameResult(rgb, depth, confidence, depth_grid, (lo, hi), {k: v * 1e3 for k, v in timing.items()},
+                           tuple(zero_filled), shown)

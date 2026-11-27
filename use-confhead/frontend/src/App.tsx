@@ -69,6 +69,7 @@ export default function App() {
   const [blend, setBlend] = useState(100)
   const [gate, setGate] = useState(false)
   const [threshold, setThreshold] = useState(50)
+  const [showRadar, setShowRadar] = useState(true)
   const scratch = useRef<HTMLCanvasElement>(document.createElement('canvas'))
 
   useEffect(() => {
@@ -102,7 +103,7 @@ export default function App() {
 
   const sourceItems: PickerItem[] = [
     ...(options?.cameras ?? []).map((c) => ({ value: `camera:${c.index}`, label: `Camera ${c.index}, ${c.name}` })),
-    ...(options?.videos ?? []).map((v) => ({ value: `video:${v.name}`, label: v.name })),
+    ...(options?.videos ?? []).map((v) => ({ value: `video:${v.name}`, label: v.radar ? `${v.name}, with radar` : v.name })),
   ]
   const checkpointItems: PickerItem[] = (options?.checkpoints ?? []).map((c) => ({ value: c.name, label: c.name }))
 
@@ -132,10 +133,13 @@ export default function App() {
   const [gw, gh] = frame?.header.grid ?? [0, 0]
   const progress = frame && live?.frames ? (frame.header.frame.index + 1) / live.frames : null
 
+  const radarPoints = frame ? frame.radar.length / 3 : 0
+  const zeroFilled = (live && frame ? frame.header.zero_filled : head?.zero_filled) ?? []
+
   const panels = {
     source: (
-      <FramePanel key="source" title="Source" frame={frame} deps={[]} draw={drawSource}
-        note={frame ? `${frame.header.size[0]} × ${frame.header.size[1]}` : undefined} />
+      <FramePanel key="source" title="Source" frame={frame} deps={[showRadar]} draw={(canvas, f) => drawSource(canvas, f, showRadar)}
+        note={frame ? `${frame.header.size[0]} × ${frame.header.size[1]}${radarPoints ? `, ${radarPoints} radar points` : ''}` : undefined} />
     ),
     depth: (
       <FramePanel key="depth" title="Depth" frame={frame} deps={[depthColors, cut]}
@@ -211,10 +215,13 @@ export default function App() {
           <Field label="Confidence head" hint={head && (
             <>
               {head.channels} input channels, error threshold {(100 * head.tau).toFixed(0)}%.
-              {head.zero_filled.length > 0 && (
+              {zeroFilled.length > 0 && (
                 <span className="mt-1 block text-signal">
-                  This head also reads {head.zero_filled.map((g) => GROUP_NAMES[g] ?? g).join(' and ')}, which a camera or a video cannot give. Those channels are zero here.
+                  This head also reads {zeroFilled.map((g) => GROUP_NAMES[g] ?? g).join(' and ')}, which this source does not give. Those channels are zero here.
                 </span>
+              )}
+              {head.groups.includes('radar') && !zeroFilled.includes('radar') && (
+                <span className="mt-1 block">The radar channels come from the radar points of the clip.</span>
               )}
             </>
           )}>
@@ -252,6 +259,11 @@ export default function App() {
             <Slider aria-label="Confidence over the source" value={[blend]} min={0} max={100} step={5}
               onValueChange={(v) => setBlend(Array.isArray(v) ? v[0] : v)} />
           </Field>
+
+          <div className="flex items-center justify-between gap-3">
+            <Label>Show radar points</Label>
+            <Switch aria-label="Show radar points" checked={showRadar} onCheckedChange={setShowRadar} />
+          </div>
 
           <hr className="border-border" />
 
