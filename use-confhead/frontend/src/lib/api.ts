@@ -22,6 +22,7 @@ export interface SourceInfo {
   label: string
   fps: number
   frames: number | null
+  tracks: string[]
   index?: number
   name?: string
 }
@@ -38,7 +39,7 @@ export interface Status {
 export interface Options {
   checkpoints: HeadInfo[]
   cameras: { index: number; name: string }[]
-  videos: { name: string; width: number; height: number; fps: number; frames: number; radar: boolean }[]
+  videos: { name: string; width: number; height: number; fps: number; frames: number; radar: boolean; boxes: boolean }[]
   short_sides: number[]
   precisions: string[]
   pacings: string[]

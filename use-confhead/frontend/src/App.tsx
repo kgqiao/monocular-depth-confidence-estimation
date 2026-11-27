@@ -3,6 +3,7 @@ import { Pause, Play, Square } from 'lucide-react'
 import { FramePanel } from '@/components/FramePanel'
 import { Histogram } from '@/components/Histogram'
 import { Picker, type PickerItem } from '@/components/Picker'
+import { Key, TrackChart } from '@/components/TrackChart'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
@@ -10,10 +11,12 @@ import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { api, type Options, type Settings, type SourceSpec } from '@/lib/api'
 import { gradient, parseLut, type Lut } from '@/lib/luts'
-import { drawConfidence, drawDepth, drawSource, histogram } from '@/lib/render'
+import { drawBoxes, drawConfidence, drawDepth, drawSource, histogram } from '@/lib/render'
 import { Stream } from '@/lib/stream'
+import { jitter, summarize, TrackLog } from '@/lib/tracks'
 
 const stream = new Stream()
+const trackLog = new TrackLog()
 const DEPTH_BINS = 32
 const CONFIDENCE_BINS = 25
 const VIEWS = [
@@ -70,6 +73,7 @@ export default function App() {
   const [gate, setGate] = useState(false)
   const [threshold, setThreshold] = useState(50)
   const [showRadar, setShowRadar] = useState(true)
+  const [picked, setPicked] = useState<number | null>(null)
   const scratch = useRef<HTMLCanvasElement>(document.createElement('canvas'))
 
   useEffect(() => {
@@ -103,7 +107,7 @@ export default function App() {
 
   const sourceItems: PickerItem[] = [
     ...(options?.cameras ?? []).map((c) => ({ value: `camera:${c.index}`, label: `Camera ${c.index}, ${c.name}` })),
-    ...(options?.videos ?? []).map((v) => ({ value: `video:${v.name}`, label: v.radar ? `${v.name}, with radar` : v.name })),
+    ...(options?.videos ?? []).map((v) => ({ value: `video:${v.name}`, label: [v.name, v.radar && 'radar', v.boxes && 'vehicle boxes'].filter(Boolean).join(', ') })),
   ]
   const checkpointItems: PickerItem[] = (options?.checkpoints ?? []).map((c) => ({ value: c.name, label: c.name }))
 
@@ -133,18 +137,56 @@ export default function App() {
   const [gw, gh] = frame?.header.grid ?? [0, 0]
   const progress = frame && live?.frames ? (frame.header.frame.index + 1) / live.frames : null
 
+  const labels = live?.tracks ?? []
+  const logKey = [live?.label, settings?.checkpoint, settings?.short_side, settings?.precision, settings?.calibrated].join('|')
+  const lastKey = useRef('')
+  const tracking = useMemo(() => {
+    if (lastKey.current !== logKey) {
+      trackLog.clear()
+      lastKey.current = logKey
+    }
+    if (!frame || !labels.length) return null
+    trackLog.add(frame)
+    const ids = trackLog.ids().sort((a, b) => trackLog.frames(b) - trackLog.frames(a))
+    const selected = picked !== null && ids.includes(picked) ? picked : ids[0] ?? null
+    if (selected === null) return null
+    const series = trackLog.series(selected, threshold)
+    return {
+      ids, selected, series,
+      all: jitter(series.index, series.all),
+      confident: jitter(series.index, series.confident),
+      summary: summarize(trackLog, threshold),
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frame, logKey, picked, threshold])
+  const selectedTrack = tracking?.selected ?? null
+  const pick = (u: number, v: number) => {
+    const hits = (frame?.header.boxes ?? []).filter(({ box }) => u >= box[0] && u <= box[2] && v >= box[1] && v <= box[3])
+    hits.sort((a, b) => (a.box[2] - a.box[0]) * (a.box[3] - a.box[1]) - (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]))
+    if (hits.length) setPicked(hits[0].track)
+  }
+  const percent = (v: number | undefined) => (v === undefined || Number.isNaN(v) ? 'no data yet' : `${v.toFixed(2)}%`)
+
   const radarPoints = frame ? frame.radar.length / 3 : 0
   const zeroFilled = (live && frame ? frame.header.zero_filled : head?.zero_filled) ?? []
 
   const panels = {
     source: (
-      <FramePanel key="source" title="Source" frame={frame} deps={[showRadar]} draw={(canvas, f) => drawSource(canvas, f, showRadar)}
+      <FramePanel key="source" title="Source" frame={frame} deps={[showRadar, selectedTrack]} onPick={labels.length ? pick : undefined}
+        draw={(canvas, f) => {
+          drawSource(canvas, f, showRadar)
+          drawBoxes(canvas, f, selectedTrack, labels)
+        }}
         note={frame ? `${frame.header.size[0]} × ${frame.header.size[1]}${radarPoints ? `, ${radarPoints} radar points` : ''}` : undefined} />
     ),
     depth: (
-      <FramePanel key="depth" title="Depth" frame={frame} deps={[depthColors, cut]}
+      <FramePanel key="depth" title="Depth" frame={frame} deps={[depthColors, cut, selectedTrack]} onPick={labels.length ? pick : undefined}
         note={gate && stats ? `${(100 * stats.kept).toFixed(0)}% of cells kept` : 'relative, near is high'}
-        draw={(canvas, f) => depthColors && drawDepth(canvas, f, depthColors, cut)} />
+        draw={(canvas, f) => {
+          if (!depthColors) return
+          drawDepth(canvas, f, depthColors, cut)
+          drawBoxes(canvas, f, selectedTrack, labels)
+        }} />
     ),
     confidence: (
       <FramePanel key="confidence" title="Confidence" frame={frame} deps={[confidenceColors, blend]}
@@ -198,6 +240,27 @@ export default function App() {
                 </p>
               )}
           </div>
+          {tracking && live && (
+            <section className="flex h-64 shrink-0 flex-col gap-2 rounded-md bg-background p-3">
+              <header className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
+                <h2 className="font-medium">Depth of one vehicle over time</h2>
+                <Picker label="Vehicle" className="w-44" value={String(tracking.selected)} onChange={(v) => setPicked(Number(v))}
+                  items={tracking.ids.map((id) => ({ value: String(id), label: `${labels[id] ?? `track ${id}`}, ${trackLog.frames(id)} frames` }))} />
+                <Key color="all">All pixels in the box, jitter {percent(tracking.all)}</Key>
+                <Key color="confident">
+                  Pixels at confidence {(threshold / 100).toFixed(2)} or above ({(100 * tracking.series.kept).toFixed(0)}% of the box), jitter {percent(tracking.confident)}
+                </Key>
+                <Key color="truth" dashed>True inverse distance, from the annotation</Key>
+              </header>
+              <TrackChart series={tracking.series} frames={live.frames ?? 1} current={frame ? frame.header.frame.index : null} />
+              <p className="text-xs text-muted-foreground">
+                Jitter is how far a frame's value lies from the midpoint of its two neighbors, as a share of the value.{' '}
+                {tracking.summary
+                  ? `Of ${tracking.summary.tracks} vehicles with enough frames, ${tracking.summary.smoother} are smoother with the filter. Median jitter: ${tracking.summary.all.toFixed(2)}% for all pixels, ${tracking.summary.confident.toFixed(2)}% for confident pixels.`
+                  : 'The comparison over all vehicles appears once a vehicle has 24 frames.'}
+              </p>
+            </section>
+          )}
           <div className="flex gap-6 rounded-md bg-background p-3">
             <Histogram title="Depth of grid cells" bins={depthBins} axis={['near', 'far']}
               summary="relative depth, not meters"
@@ -272,7 +335,7 @@ export default function App() {
             <Switch aria-label="Drop low-confidence depth" checked={gate} onCheckedChange={setGate} />
           </div>
           <Field label={`Keep cells at or above ${(threshold / 100).toFixed(2)}`}>
-            <Slider aria-label="Confidence threshold" disabled={!gate} value={[threshold]} min={0} max={100} step={1}
+            <Slider aria-label="Confidence threshold" value={[threshold]} min={0} max={100} step={1}
               onValueChange={(v) => setThreshold(Array.isArray(v) ? v[0] : v)} />
           </Field>
 

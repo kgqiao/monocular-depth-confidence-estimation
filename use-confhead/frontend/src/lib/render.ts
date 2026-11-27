@@ -71,6 +71,31 @@ export function drawConfidence(canvas: HTMLCanvasElement, frame: Frame, lut: Lut
   ctx.globalAlpha = 1
 }
 
+/** The vehicle boxes over a frame that is drawn already; the selected one stands out and carries its label. */
+export function drawBoxes(canvas: HTMLCanvasElement, frame: Frame, selected: number | null, labels: string[]) {
+  const [w, h] = frame.header.size
+  const ctx = canvas.getContext('2d')!
+  ctx.font = '600 24px "IBM Plex Sans", sans-serif'
+  for (const { track, box, distance } of frame.header.boxes) {
+    const [x, y, bw, bh] = [box[0] * w, box[1] * h, (box[2] - box[0]) * w, (box[3] - box[1]) * h]
+    const chosen = track === selected
+    ctx.lineWidth = chosen ? 5 : 3
+    ctx.strokeStyle = '#1b2027'
+    ctx.strokeRect(x, y, bw, bh)
+    ctx.lineWidth = chosen ? 3 : 1
+    ctx.strokeStyle = chosen ? '#ffc04d' : '#ffffff'
+    ctx.strokeRect(x, y, bw, bh)
+    if (!chosen) continue
+    const text = `${labels[track] ?? `track ${track}`}, ${distance.toFixed(0)} m`
+    const tw = ctx.measureText(text).width + 12
+    const ty = y > 34 ? y - 32 : y + bh + 2
+    ctx.fillStyle = '#1b2027'
+    ctx.fillRect(x - 2, ty, tw, 30)
+    ctx.fillStyle = '#ffc04d'
+    ctx.fillText(text, x + 4, ty + 23)
+  }
+}
+
 export interface Bins {
   kept: number[]
   dropped: number[]

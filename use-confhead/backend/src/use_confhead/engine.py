@@ -13,6 +13,7 @@ the header, then the parts the header lists in `parts`, in order:
     confidence  gw * gh bytes, 255 for a p_error of 0
     depth_grid  gw * gh bytes, the depth averaged over each grid cell
     radar       float32 triples (u, v, z) of the radar points the head used, u and v as fractions of the frame
+    box_stats   float32, per box of the header's `boxes`: the disparity sum per confidence bin, then the pixel count per bin
 """
 
 from __future__ import annotations
@@ -73,14 +74,19 @@ def encode_frame(result: FrameResult, frame: Frame, header: dict) -> bytes:
         raise RuntimeError("OpenCV could not encode the frame as JPEG")
     parts = {"rgb": jpeg.tobytes(), "depth": result.depth.tobytes(), "confidence": result.confidence.tobytes(),
              "depth_grid": result.depth_grid.tobytes(),
-             "radar": b"" if result.radar is None else result.radar.astype("<f4").tobytes()}
+             "radar": b"" if result.radar is None else result.radar.astype("<f4").tobytes(),
+             "box_stats": b"" if result.box_stats is None else result.box_stats.astype("<f4").tobytes()}
+    height, width = frame.image.shape[:2]
+    boxes = [] if frame.boxes is None or result.box_stats is None else [
+        {"track": int(b[0]), "box": [round(float(v), 4) for v in (b[1] / width, b[2] / height, b[3] / width, b[4] / height)],
+         "distance": round(float(b[5]), 2)} for b in frame.boxes]
     h, w = result.depth.shape
     gh, gw = result.confidence.shape
     head = json.dumps({
         "type": "frame", "size": [w, h], "grid": [gw, gh], "parts": [[k, len(v)] for k, v in parts.items()],
         "frame": {"index": frame.index, "time": round(frame.time, 3)},
         "disparity_range": [round(v, 4) for v in result.disparity_range],
-        "zero_filled": list(result.zero_filled), **header,
+        "zero_filled": list(result.zero_filled), "boxes": boxes, **header,
     }).encode()
     return b"".join([struct.pack("<I", len(head)), head, *parts.values()])
 
@@ -216,6 +222,7 @@ class Engine:
                                     self._source_spec = opened = None
                     described = None if source is None else {
                         "kind": source.kind, "label": source.label, "fps": round(source.fps, 2), "frames": source.frames,
+                        "tracks": source.track_labels,
                         **{k: v for k, v in spec.items() if k != "token"}}
                     self._set_status(source=described, **({"error": error} if error or spec is not None else {}))
 
@@ -240,7 +247,7 @@ class Engine:
                     if frame is None:
                         continue
                     t1 = time.perf_counter()
-                    result = pipeline.infer(frame.image, settings.short_side, settings.calibrated, frame.radar)
+                    result = pipeline.infer(frame.image, settings.short_side, settings.calibrated, frame.radar, frame.boxes)
                     t2 = time.perf_counter()
                     if last is not None:
                         rate = 1.0 / max(t2 - last, 1e-6)

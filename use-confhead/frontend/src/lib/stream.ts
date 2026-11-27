@@ -9,6 +9,8 @@ export interface FrameHeader {
   fps: number
   timing: Record<string, number>
   zero_filled: string[]
+  /** The vehicles in view: the track number, the box as fractions of the frame (x0, y0, x1, y1), the true distance in meters. */
+  boxes: { track: number; box: [number, number, number, number]; distance: number }[]
 }
 
 export interface Frame {
@@ -19,6 +21,8 @@ export interface Frame {
   depthGrid: Uint8Array
   /** Triples of (u, v, z): the radar points the head used, u and v as fractions of the frame. */
   radar: Float32Array
+  /** Per box: the disparity sum per confidence bin, then the pixel count per bin. */
+  boxStats: Float32Array
 }
 
 type Listener = () => void
@@ -93,7 +97,8 @@ export class Stream {
     this.newest = header.seq
     this.frame?.rgb.close()
     this.frame = { header, rgb, depth: parts.depth, confidence: parts.confidence, depthGrid: parts.depth_grid,
-      radar: new Float32Array(parts.radar.slice().buffer) }
+      radar: new Float32Array(parts.radar.slice().buffer),
+      boxStats: new Float32Array(parts.box_stats.slice().buffer) }
     this.emit()
   }
 }

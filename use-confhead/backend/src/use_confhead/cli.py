@@ -92,8 +92,9 @@ def _nuscenes_video(args: argparse.Namespace) -> None:
     if unknown:
         sys.exit(f"{', '.join(unknown)} not on disk; the scenes here: {', '.join(names)}")
     for scene in args.scene or names:
-        out, frames, points = write_clip(nusc, scene, args.camera)
-        print(f"{out}  {frames} frames, {frames / CAMERA_FPS:.0f} s, about {points} radar points per frame")
+        out, frames, points, tracks = write_clip(nusc, scene, args.camera)
+        print(f"{out}  {frames} frames, {frames / CAMERA_FPS:.0f} s, about {points} radar points per frame, "
+              f"{tracks} vehicle tracks")
 
 
 def _camera(args: argparse.Namespace) -> None:
@@ -191,7 +192,7 @@ def main(argv: list[str] | None = None) -> None:
 
     sub.add_parser("list", help="print what the app data holds").set_defaults(run=_list)
 
-    video = sub.add_parser("nuscenes-video", help="write the camera images of nuScenes scenes as videos, with their radar points")
+    video = sub.add_parser("nuscenes-video", help="write the camera images of nuScenes scenes as videos, with their radar points and vehicle boxes")
     video.add_argument("dataroot", type=Path, help="the folder that holds samples/, sweeps/, and v1.0-*/")
     video.add_argument("--scene", nargs="+", help="scene names; every scene when left out")
     video.add_argument("--camera", default="CAM_FRONT")

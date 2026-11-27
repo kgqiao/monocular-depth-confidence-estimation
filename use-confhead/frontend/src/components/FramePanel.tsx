@@ -8,9 +8,11 @@ interface Props {
   /** Draws the frame. A change of `deps` draws again, so a paused frame follows the display settings. */
   draw: (canvas: HTMLCanvasElement, frame: Frame) => void
   deps: unknown[]
+  /** A click on the frame, as fractions of its width and height. */
+  onPick?: (u: number, v: number) => void
 }
 
-export function FramePanel({ title, note, frame, draw, deps }: Props) {
+export function FramePanel({ title, note, frame, draw, deps, onPick }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     if (canvas.current && frame) draw(canvas.current, frame)
@@ -24,6 +26,13 @@ export function FramePanel({ title, note, frame, draw, deps }: Props) {
         <span className="truncate text-muted-foreground">{note}</span>
       </figcaption>
       <canvas ref={canvas} aria-label={title} width={w} height={h}
+        style={onPick ? { cursor: 'pointer' } : undefined}
+        onClick={onPick && ((e) => {
+          const box = e.currentTarget.getBoundingClientRect()
+          const scale = Math.min(box.width / w, box.height / h)
+          const left = box.left + (box.width - w * scale) / 2
+          onPick((e.clientX - left) / (w * scale), (e.clientY - box.top) / (h * scale))
+        })}
         className="min-h-0 w-full flex-1 object-contain object-top" />
     </figure>
   )

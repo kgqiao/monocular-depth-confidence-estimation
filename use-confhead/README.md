@@ -12,7 +12,7 @@ You need `uv`, Node 22, and a Hugging Face login that can read `csci566-depthcon
 cd use-confhead/backend
 uv sync
 uv run use-confhead setup          # depth weights, the m1-features-only head, the Fiji LUT files
-uv run use-confhead nuscenes-video ../../datasets/nuscenes/v1.0-mini --scene scene-0061   # video and radar points
+uv run use-confhead nuscenes-video ../../datasets/nuscenes/v1.0-mini --scene scene-0061   # video, radar points, vehicle boxes
 
 cd ../frontend
 npm install && npm run build
@@ -49,6 +49,18 @@ A head reads up to four input groups. Every source gives the decoder features an
 Zero temporal spread does not occur in training, so expect overconfident output from those heads. Between keyframes, a frame takes the radar sweep nearest to it in time and the four before it, per radar.
 
 The confidence shown is `1 - p_error`. "Undo the class weight" subtracts `log(pos_weight)` from the logit, which removes the bias that the weighted training loss adds. The order of the cells stays the same either way.
+
+## Depth of a Tracked Vehicle
+
+This view tests one idea: the mean depth of a vehicle, frame to frame, is smoother over its confident pixels than over all its pixels. It is a hypothesis, and the app shows whatever the data gives.
+
+`use-confhead nuscenes-video` stores the annotated vehicles of every frame beside the video: the 2D box, the track, and the true distance. nuScenes annotates keyframes only, so a frame between two keyframes gets each vehicle at an interpolated pose. For every box, the backend sums the disparity of its pixels by the confidence of their grid cell, so the threshold slider moves the filtered mean without a new inference.
+
+The chart shows one vehicle: the mean over all pixels of its box, the mean over the pixels at or above the threshold, and the true inverse distance. Each line is divided by its own mean, so the three share an axis. Click a box on the source or depth frame to choose the vehicle. Use "Every frame" playback and let the clip run once, so that every frame is in the chart.
+
+Jitter is the number to compare: how far a frame's value lies from the midpoint of its two neighbors, as a share of the value, averaged over the track. A value that changes at a steady rate scores 0. The line under the chart counts the vehicles that are smoother with the filter.
+
+On the two mini clips with `m1-no-temporal`, the result is mixed. At threshold 0.5, the filter is smoother on 7 of 12 vehicles of scene-0061 and 6 of 10 of scene-1094, and the median jitter is the same with and without it (2.5% and 3.2%).
 
 ## Frame Rate
 

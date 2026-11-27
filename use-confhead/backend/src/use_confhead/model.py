@@ -17,6 +17,11 @@ method. Attention runs through `scaled_dot_product_attention`, which gives the
 output of the vendored attention to 1e-5. "fp16" runs the model with half
 precision weights, which changes the disparity in the third decimal place.
 
+For each vehicle box of a frame, `box_stats` sums the disparity of the box's
+pixels by the confidence of their grid cell, in CONFIDENCE_BINS bins. The mean
+disparity of the pixels at or above any confidence threshold follows from
+those sums, so the UI moves the threshold without a new inference.
+
 Depth is the model's disparity: relative inverse depth, larger for nearer
 surfaces. For display it is scaled to 0..255 between its 1st and 99th
 percentile, which are smoothed over frames so that the colors do not flicker.
@@ -46,6 +51,7 @@ LIVE_GROUPS = ("features", "depth")
 PRECISIONS = ("fp32", "fp16")
 RANGE_PERCENTILES = (1.0, 99.0)
 RANGE_SMOOTHING = 0.9
+CONFIDENCE_BINS = 100
 MIN_FIT_POINTS = 20  # temporal.min_fit_points of the training cache, which the radar fit uses too
 
 
@@ -77,6 +83,7 @@ class FrameResult:
     disparity_range: tuple[float, float]  # the disparities shown as 0 and 255
     timing: dict[str, float]  # milliseconds per stage
     zero_filled: tuple[str, ...]  # groups of the head that this frame filled with zeros
+    box_stats: np.ndarray | None  # (N, 2, CONFIDENCE_BINS): per box, the disparity sum and the pixel count per bin
     radar: np.ndarray | None  # (N, 3) rows of (u, v, z) with u and v as fractions of the frame, when the head used them
 
 
@@ -104,6 +111,29 @@ def _fused_attention(self: MemEffAttention, x: torch.Tensor, attn_bias=None) -> 
 
 
 MemEffAttention.forward = _fused_attention
+
+
+def box_stats(disparity: np.ndarray, confidence: np.ndarray, boxes: np.ndarray, image_size: tuple[int, int]) -> np.ndarray:
+    """disparity (h, w), confidence (gh, gw) in 0..1, boxes (N, 4) of x0, y0, x1, y1 in pixels of the image.
+
+    Returns (N, 2, CONFIDENCE_BINS) float32: the disparity sum and the pixel count of each box per confidence bin.
+    """
+    h, w = disparity.shape
+    gh, gw = confidence.shape
+    bins = np.minimum((confidence * CONFIDENCE_BINS).astype(np.int64), CONFIDENCE_BINS - 1)
+    rows, cols = np.arange(h) * gh // h, np.arange(w) * gw // w
+    out = np.zeros((len(boxes), 2, CONFIDENCE_BINS), dtype=np.float32)
+    sx, sy = w / image_size[0], h / image_size[1]
+    for i, (x0, y0, x1, y1) in enumerate(boxes):
+        c0, c1 = int(np.floor(x0 * sx)), max(int(np.ceil(x1 * sx)), int(np.floor(x0 * sx)) + 1)
+        r0, r1 = int(np.floor(y0 * sy)), max(int(np.ceil(y1 * sy)), int(np.floor(y0 * sy)) + 1)
+        c0, c1, r0, r1 = max(c0, 0), min(c1, w), max(r0, 0), min(r1, h)
+        if c0 >= c1 or r0 >= r1:
+            continue
+        box_bins = bins[np.ix_(rows[r0:r1], cols[c0:c1])].ravel()
+        out[i, 0] = np.bincount(box_bins, weights=disparity[r0:r1, c0:c1].ravel(), minlength=CONFIDENCE_BINS)
+        out[i, 1] = np.bincount(box_bins, minlength=CONFIDENCE_BINS)
+    return out
 
 
 def _sync(device: torch.device) -> None:
@@ -176,10 +206,11 @@ class Pipeline:
 
     @torch.inference_mode()
     def infer(self, frame_bgr: np.ndarray, short_side: int | None = None, calibrated: bool = True,
-              radar: np.ndarray | None = None) -> FrameResult:
+              radar: np.ndarray | None = None, boxes: np.ndarray | None = None) -> FrameResult:
         """frame_bgr: (H, W, 3) uint8 as OpenCV reads it. short_side: the model input size, None for the trained one.
 
         radar: (N, 5) rows of (u, v, z, dt, sweep) in pixels of the frame, for the radar channels.
+        boxes: (N, 6) rows of (track, x0, y0, x1, y1, distance), the box in pixels of the frame, for `box_stats`.
         calibrated: subtract log(pos_weight) from the logit, which undoes the class weight of the training loss.
         """
         if self.info is None:
@@ -224,7 +255,11 @@ class Pipeline:
         logit = self._head(torch.cat(parts)[None])[0, 0]
         if calibrated:
             logit = logit - math.log(info.pos_weight)
-        confidence = torch.sigmoid(-logit).mul(255).round().to(torch.uint8).cpu().numpy()
+        probability = torch.sigmoid(-logit)
+        confidence = probability.mul(255).round().to(torch.uint8).cpu().numpy()
+        stats = None
+        if boxes is not None and len(boxes):
+            stats = box_stats(disparity.cpu().numpy(), probability.cpu().numpy(), boxes[:, 1:5], (width, height))
         t3 = time.perf_counter()
 
         lo, hi = self._display_range(disp_grid)
@@ -237,4 +272,4 @@ class Pipeline:
         t4 = time.perf_counter()
         timing = {"preprocess": t1 - t0, "depth": t2 - t1, "head": t3 - t2, "display": t4 - t3}
         return FrameResult(rgb, depth, confidence, depth_grid, (lo, hi), {k: v * 1e3 for k, v in timing.items()},
-                           tuple(zero_filled), shown)
+                           tuple(zero_filled), stats, shown)
