@@ -1,8 +1,8 @@
 import type { Frame } from './stream'
 import type { Lut } from './luts'
 
-const DROPPED = 0xff27201b // the stage color, for depth below the confidence threshold
-const DROPPED_LINE = 0xff453a33
+const DROPPED = 0xfff2efec // the stage color, for depth below the confidence threshold
+const DROPPED_LINE = 0xffbfb4aa
 
 function sized(canvas: HTMLCanvasElement, width: number, height: number): CanvasRenderingContext2D {
   if (canvas.width !== width || canvas.height !== height) {
