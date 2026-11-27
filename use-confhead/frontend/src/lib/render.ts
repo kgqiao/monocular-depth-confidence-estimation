@@ -1,0 +1,80 @@
+import type { Frame } from './stream'
+import type { Lut } from './luts'
+
+const DROPPED = 0xff27201b // the stage color, for depth below the confidence threshold
+const DROPPED_LINE = 0xff453a33
+
+function sized(canvas: HTMLCanvasElement, width: number, height: number): CanvasRenderingContext2D {
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width
+    canvas.height = height
+  }
+  return canvas.getContext('2d')!
+}
+
+export function drawSource(canvas: HTMLCanvasElement, frame: Frame) {
+  const [w, h] = frame.header.size
+  sized(canvas, w, h).drawImage(frame.rgb, 0, 0, w, h)
+}
+
+/** The depth through the LUT. With a threshold (0..255), pixels in grid cells of lower confidence are hatched out. */
+export function drawDepth(canvas: HTMLCanvasElement, frame: Frame, lut: Lut, threshold: number | null) {
+  const [w, h] = frame.header.size
+  const [gw, gh] = frame.header.grid
+  const ctx = sized(canvas, w, h)
+  const image = ctx.createImageData(w, h)
+  const out = new Uint32Array(image.data.buffer)
+  const { depth, confidence } = frame
+  const colors = lut.packed
+  if (threshold === null) {
+    for (let i = 0; i < out.length; i++) out[i] = colors[depth[i]]
+  } else {
+    const column = new Uint16Array(w)
+    for (let x = 0; x < w; x++) column[x] = Math.min(gw - 1, Math.floor((x * gw) / w))
+    for (let y = 0, i = 0; y < h; y++) {
+      const row = Math.min(gh - 1, Math.floor((y * gh) / h)) * gw
+      for (let x = 0; x < w; x++, i++) {
+        if (confidence[row + column[x]] >= threshold) out[i] = colors[depth[i]]
+        else out[i] = (x + y) % 8 === 0 ? DROPPED_LINE : DROPPED
+      }
+    }
+  }
+  ctx.putImageData(image, 0, 0)
+}
+
+/** The confidence grid through the LUT as crisp cells, over the source frame when `blend` is below 1. */
+export function drawConfidence(canvas: HTMLCanvasElement, frame: Frame, lut: Lut, blend: number, scratch: HTMLCanvasElement) {
+  const [w, h] = frame.header.size
+  const [gw, gh] = frame.header.grid
+  const grid = sized(scratch, gw, gh)
+  const image = grid.createImageData(gw, gh)
+  const out = new Uint32Array(image.data.buffer)
+  for (let i = 0; i < out.length; i++) out[i] = lut.packed[frame.confidence[i]]
+  grid.putImageData(image, 0, 0)
+  const ctx = sized(canvas, w, h)
+  ctx.globalAlpha = 1
+  if (blend < 1) ctx.drawImage(frame.rgb, 0, 0, w, h)
+  ctx.imageSmoothingEnabled = false
+  ctx.globalAlpha = blend
+  ctx.drawImage(scratch, 0, 0, w, h)
+  ctx.globalAlpha = 1
+}
+
+export interface Bins {
+  kept: number[]
+  dropped: number[]
+  total: number
+}
+
+/** Cells per bin of `values` (0..255). A cell counts as dropped when its confidence is below the threshold. */
+export function histogram(values: Uint8Array, bins: number, confidence: Uint8Array, threshold: number | null, reverse = false): Bins {
+  const kept = new Array<number>(bins).fill(0)
+  const dropped = new Array<number>(bins).fill(0)
+  for (let i = 0; i < values.length; i++) {
+    const v = reverse ? 255 - values[i] : values[i]
+    const bin = Math.min(bins - 1, Math.floor((v * bins) / 256))
+    if (threshold !== null && confidence[i] < threshold) dropped[bin]++
+    else kept[bin]++
+  }
+  return { kept, dropped, total: values.length }
+}

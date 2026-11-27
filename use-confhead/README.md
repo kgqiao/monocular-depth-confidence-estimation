@@ -4,6 +4,70 @@
 
 Allows you to run DA2 + conhead confidence on a live RGB image stream. The image stream either comes from pre-recorded video files, or from the device webcam. The checkpoints and models are stored in a local cache. A frontend web UI shows the image stream in three frames: (1) the source video, (2) the DA2 depth prediction, colorized LUT, (3) the confhead confidence grid.
 
+## Run the Demo
+
+You need `uv`, Node 22, and a Hugging Face login that can read `csci566-depthconf/confhead` (`hf auth login`).
+
+```sh
+cd use-confhead/backend
+uv sync
+uv run use-confhead setup          # depth weights, the m1-features-only head, the Fiji LUT files
+uv run use-confhead nuscenes-video ../../datasets/nuscenes/v1.0-mini --scene scene-0061
+
+cd ../frontend
+npm install && npm run build
+
+cd ../backend
+uv run use-confhead serve          # then open http://127.0.0.1:8000
+```
+
+To use the camera, run `uv run use-confhead camera` once in the same terminal and allow access when macOS asks. Any `.mp4` or `.mov` copied into `appdata/video_sources/` appears in the source list after a page reload.
+
+| Command | What it does |
+|---|---|
+| `use-confhead fetch head --list` | Lists the runs in the Hugging Face repository |
+| `use-confhead fetch head <run>...` | Downloads `best.pt` and the config of each run |
+| `use-confhead list` | Prints what `appdata/` holds |
+| `use-confhead camera --record 20 --name desk` | Records 20 seconds of camera video into the library |
+| `use-confhead bench` | Times every input size and precision on a library video |
+
+To work on the frontend, run `uv run use-confhead serve` and, in `frontend/`, `npm run dev`. The dev server passes `/api` and `/ws` to port 8000.
+
+## How a Frame Becomes Confidence
+
+The backend imports the `confhead` package, so a frame goes through the steps of the cache build: the same resize, the same decoder tap, and the same area average onto the grid of two cells per patch. On a nuScenes image, the features and the disparity match the training cache to rounding error.
+
+A head reads up to four input groups. A camera or a video gives the decoder features and the depth. It gives no temporal spread and no radar, because those need camera poses, a metric fit, and radar points. The app fills those channels with zeros and says so under the head picker.
+
+| Head | Missing on a live stream | Effect |
+|---|---|---|
+| `m1-features-only` (default) | nothing | Every input is exact |
+| `m1-no-temporal` | radar | Zero radar matches "no radar return" in training |
+| Any head with temporal spread | temporal spread, and radar if it has it | Zero spread does not occur in training, so expect overconfident output |
+
+The confidence shown is `1 - p_error`. "Undo the class weight" subtracts `log(pos_weight)` from the logit, which removes the bias that the weighted training loss adds. The order of the cells stays the same either way.
+
+## Frame Rate
+
+Measured on an Apple M4 Pro with MPS, on 1600 x 900 nuScenes frames. Depth Anything V2 takes over 90% of each frame, and the head takes about 1 ms.
+
+| Short side | Grid | Half precision | Full precision |
+|---:|---:|---:|---:|
+| 518 px (trained) | 132 x 74 | 6.7 fps | 5.7 fps |
+| 448 px | 114 x 64 | 9.0 fps | 7.8 fps |
+| 392 px | 100 x 56 | 11.9 fps | 10.3 fps |
+| 336 px | 86 x 48 | 15.2 fps | 13.7 fps |
+| 280 px | 72 x 40 | 20.0 fps | 18.3 fps |
+
+The heads trained at 518 px. A smaller input is faster, but mean confidence on a test frame fell from 0.57 at 518 px to 0.45 at 280 px, and no one has scored the heads at the smaller sizes.
+
+## Limits
+
+- The camera path is untested on real frames: the session that built the app had no camera permission. Opening a camera without permission gives a clear error in the UI.
+- The heads trained on nuScenes driving scenes. A room seen by a webcam is outside that data.
+- The camera names in the source list come from `system_profiler` in the order OpenCV is believed to use. `use-confhead camera --index N` shows what an index opens.
+- Of phase 2, only the confidence gate exists: a threshold that hatches out depth in low-confidence cells. It does not smooth depth over time.
+
 ### Requirements (phase 1)
 
 Capabilities
@@ -12,6 +76,7 @@ Capabilities
 - use offline video files as source (e.g. NuScenes mini, or pre-recorded webcam video)
 - run DA2 on device at max possible framerate
 - run the confhead inference at max possible framerate
+- a local utility (cli, or API) lets us download a confhead model checkpoint from our huggingface repo (https://huggingface.co/csci566-depthconf/confhead)
 
 UI / UX
 

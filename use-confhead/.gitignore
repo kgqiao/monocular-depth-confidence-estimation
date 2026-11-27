@@ -1,0 +1,4 @@
+appdata/*/*
+!appdata/*/.gitkeep
+node_modules/
+dist/

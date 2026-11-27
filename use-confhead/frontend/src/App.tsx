@@ -1,0 +1,282 @@
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Pause, Play, Square } from 'lucide-react'
+import { FramePanel } from '@/components/FramePanel'
+import { Histogram } from '@/components/Histogram'
+import { Picker, type PickerItem } from '@/components/Picker'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Slider } from '@/components/ui/slider'
+import { Switch } from '@/components/ui/switch'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { api, type Options, type Settings, type SourceSpec } from '@/lib/api'
+import { gradient, parseLut, type Lut } from '@/lib/luts'
+import { drawConfidence, drawDepth, drawSource, histogram } from '@/lib/render'
+import { Stream } from '@/lib/stream'
+
+const stream = new Stream()
+const DEPTH_BINS = 32
+const CONFIDENCE_BINS = 25
+const VIEWS = [
+  { value: 'all', label: 'Side by side' },
+  { value: 'source', label: 'Source' },
+  { value: 'depth', label: 'Depth' },
+  { value: 'confidence', label: 'Confidence' },
+]
+const STAGES = ['capture', 'preprocess', 'depth', 'head', 'display']
+const GROUP_NAMES: Record<string, string> = { temporal: 'temporal spread', radar: 'radar' }
+
+function sourceKey(spec: SourceSpec): string {
+  return spec.kind === 'camera' ? `camera:${spec.index}` : `video:${spec.name}`
+}
+
+function parseSource(key: string): SourceSpec {
+  const [kind, rest] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)]
+  return kind === 'camera' ? { kind: 'camera', index: Number(rest) } : { kind: 'video', name: rest }
+}
+
+function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label className="text-muted-foreground">{label}</Label>
+      {children}
+      {hint && <p className="text-xs leading-snug text-muted-foreground">{hint}</p>}
+    </div>
+  )
+}
+
+function Segmented({ label, value, items, onChange }: { label: string; value: string; items: { value: string; label: string }[]; onChange: (v: string) => void }) {
+  return (
+    <ToggleGroup aria-label={label} variant="outline" size="sm" value={[value]} className="w-full"
+      onValueChange={(v) => v.length && onChange(v[v.length - 1] as string)}>
+      {items.map((item) => (
+        <ToggleGroupItem key={item.value} value={item.value} className="flex-1">{item.label}</ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  )
+}
+
+export default function App() {
+  const status = useSyncExternalStore(stream.subscribe, stream.getStatus)
+  const frame = useSyncExternalStore(stream.subscribe, stream.getFrame)
+  const connected = useSyncExternalStore(stream.subscribe, stream.getConnected)
+  const [options, setOptions] = useState<Options | null>(null)
+  const [luts, setLuts] = useState<Lut[]>([])
+  const [failure, setFailure] = useState<string | null>(null)
+  const [source, setSource] = useState<string | null>(null)
+  const [view, setView] = useState('all')
+  const [depthLut, setDepthLut] = useState('mpl-inferno')
+  const [confidenceLut, setConfidenceLut] = useState('mpl-viridis')
+  const [blend, setBlend] = useState(100)
+  const [gate, setGate] = useState(false)
+  const [threshold, setThreshold] = useState(50)
+  const scratch = useRef<HTMLCanvasElement>(document.createElement('canvas'))
+
+  useEffect(() => {
+    stream.connect()
+    return () => stream.close()
+  }, [])
+
+  useEffect(() => {
+    if (!connected) return
+    api.state().then(({ options }) => {
+      setOptions(options)
+      setSource((current) => current ?? (options.videos[0] ? `video:${options.videos[0].name}` : options.cameras[0] ? `camera:${options.cameras[0].index}` : null))
+    }).catch((e: Error) => setFailure(e.message))
+    api.luts().then((tables) => setLuts(tables.map((t) => parseLut(t.name, t.rgb)))).catch((e: Error) => setFailure(e.message))
+  }, [connected])
+
+  const act = (call: Promise<unknown>) => {
+    setFailure(null)
+    call.catch((e: Error) => setFailure(e.message))
+  }
+  const change = (changes: Partial<Settings>) => act(api.settings(changes))
+
+  const lutNamed = (name: string) => luts.find((l) => l.name === name) ?? luts[0]
+  const depthColors = lutNamed(depthLut)
+  const confidenceColors = lutNamed(confidenceLut)
+  const lutItems: PickerItem[] = useMemo(() => luts.map((lut) => ({
+    value: lut.name,
+    label: lut.name,
+    adornment: <span className="h-3 w-10 shrink-0 rounded-[2px]" style={{ background: gradient(lut) }} />,
+  })), [luts])
+
+  const sourceItems: PickerItem[] = [
+    ...(options?.cameras ?? []).map((c) => ({ value: `camera:${c.index}`, label: `Camera ${c.index}, ${c.name}` })),
+    ...(options?.videos ?? []).map((v) => ({ value: `video:${v.name}`, label: v.name })),
+  ]
+  const checkpointItems: PickerItem[] = (options?.checkpoints ?? []).map((c) => ({ value: c.name, label: c.name }))
+
+  const settings = status?.settings
+  const head = status?.head
+  const live = status?.source ?? null
+  const running = status?.state === 'running'
+  const cut = gate ? Math.round((threshold / 100) * 255) : null
+
+  const depthBins = useMemo(
+    () => frame && histogram(frame.depthGrid, DEPTH_BINS, frame.confidence, cut, true),
+    [frame, cut])
+  const confidenceBins = useMemo(
+    () => frame && histogram(frame.confidence, CONFIDENCE_BINS, frame.confidence, cut),
+    [frame, cut])
+  const stats = useMemo(() => {
+    if (!frame) return null
+    let sum = 0, kept = 0
+    for (const c of frame.confidence) {
+      sum += c
+      if (cut === null || c >= cut) kept++
+    }
+    return { mean: sum / frame.confidence.length / 255, kept: kept / frame.confidence.length }
+  }, [frame, cut])
+
+  const error = failure ?? status?.error ?? (connected ? null : 'No connection to the backend. Start it with `use-confhead serve`.')
+  const [gw, gh] = frame?.header.grid ?? [0, 0]
+  const progress = frame && live?.frames ? (frame.header.frame.index + 1) / live.frames : null
+
+  const panels = {
+    source: (
+      <FramePanel key="source" title="Source" frame={frame} deps={[]} draw={drawSource}
+        note={frame ? `${frame.header.size[0]} × ${frame.header.size[1]}` : undefined} />
+    ),
+    depth: (
+      <FramePanel key="depth" title="Depth" frame={frame} deps={[depthColors, cut]}
+        note={gate && stats ? `${(100 * stats.kept).toFixed(0)}% of cells kept` : 'relative, near is high'}
+        draw={(canvas, f) => depthColors && drawDepth(canvas, f, depthColors, cut)} />
+    ),
+    confidence: (
+      <FramePanel key="confidence" title="Confidence" frame={frame} deps={[confidenceColors, blend]}
+        note={frame ? `${gw} × ${gh} cells` : undefined}
+        draw={(canvas, f) => confidenceColors && drawConfidence(canvas, f, confidenceColors, blend / 100, scratch.current)} />
+    ),
+  }
+
+  return (
+    <div className="flex h-screen flex-col bg-stage text-foreground">
+      <header className="flex flex-wrap items-center gap-3 border-b border-border bg-background px-4 py-2.5">
+        <h1 className="mr-2 text-base font-semibold">confhead live</h1>
+        <Picker label="Source" value={source} items={sourceItems} onChange={setSource} placeholder="No source found" className="w-80" />
+        <Button disabled={!source || !head} onClick={() => source && act(api.start(parseSource(source)))}>
+          <Play /> {live && sourceKey(live as SourceSpec) === source ? 'Restart' : 'Start'}
+        </Button>
+        <Button variant="outline" disabled={!live} onClick={() => act(api.pause(running))}>
+          {running || !live ? <><Pause /> Pause</> : <><Play /> Resume</>}
+        </Button>
+        <Button variant="outline" disabled={!live} onClick={() => act(api.stop())}><Square /> Stop</Button>
+        <div className="ml-auto flex items-baseline gap-5 text-sm text-muted-foreground">
+          {frame && live && (
+            <span>
+              {live.frames ? `frame ${frame.header.frame.index + 1} of ${live.frames}` : `${frame.header.frame.time.toFixed(1)} s`}
+            </span>
+          )}
+          <span>{status?.state ?? 'connecting'}{status?.device ? ` on ${status.device}` : ''}</span>
+          <span className="w-24 text-right text-2xl font-semibold text-foreground">
+            {frame && live ? frame.header.fps.toFixed(1) : '0.0'} <span className="text-sm font-normal text-muted-foreground">fps</span>
+          </span>
+        </div>
+      </header>
+      <div className="h-0.5 bg-background">
+        {progress !== null && <div className="h-full bg-signal" style={{ width: `${100 * progress}%` }} />}
+      </div>
+      {error && <p role="alert" className="border-b border-border bg-background px-4 py-2 text-sm text-destructive">{error}</p>}
+
+      <div className="flex min-h-0 flex-1">
+        <main className="flex min-w-0 flex-1 flex-col gap-3 p-4">
+          <div className="w-[26rem] max-w-full">
+            <Segmented label="View" value={view} items={VIEWS} onChange={setView} />
+          </div>
+          <div className="flex min-h-0 flex-1 gap-3">
+            {frame
+              ? view === 'all' ? Object.values(panels) : panels[view as keyof typeof panels]
+              : (
+                <p className="m-auto max-w-md text-center text-muted-foreground">
+                  {options && !options.checkpoints.length
+                    ? 'The app data holds no checkpoint. Run `use-confhead setup`, then reload.'
+                    : 'Pick a camera or a video above and press Start.'}
+                </p>
+              )}
+          </div>
+          <div className="flex gap-6 rounded-md bg-background p-3">
+            <Histogram title="Depth of grid cells" bins={depthBins} axis={['near', 'far']}
+              summary="relative depth, not meters"
+              color={(i) => depthColors?.css[255 - Math.round(((i + 0.5) * 256) / DEPTH_BINS)] ?? 'gray'}
+              describe={(i) => `depth step ${i + 1} of ${DEPTH_BINS} from the nearest`} />
+            <Histogram title="Confidence of grid cells" bins={confidenceBins} axis={['0, likely wrong', '1, likely right']}
+              summary={stats ? `mean ${stats.mean.toFixed(2)}${gate ? `, ${(100 * stats.kept).toFixed(0)}% at or above ${(threshold / 100).toFixed(2)}` : ''}` : ''}
+              color={(i) => confidenceColors?.css[Math.min(255, Math.round(((i + 0.5) * 256) / CONFIDENCE_BINS))] ?? 'gray'}
+              describe={(i) => `confidence ${(i / CONFIDENCE_BINS).toFixed(2)} to ${((i + 1) / CONFIDENCE_BINS).toFixed(2)}`}
+              marker={gate ? threshold / 100 : null} />
+          </div>
+        </main>
+
+        <aside className="flex w-72 shrink-0 flex-col gap-4 overflow-y-auto border-l border-border bg-background p-4">
+          <Field label="Confidence head" hint={head && (
+            <>
+              {head.channels} input channels, error threshold {(100 * head.tau).toFixed(0)}%.
+              {head.zero_filled.length > 0 && (
+                <span className="mt-1 block text-signal">
+                  This head also reads {head.zero_filled.map((g) => GROUP_NAMES[g] ?? g).join(' and ')}, which a camera or a video cannot give. Those channels are zero here.
+                </span>
+              )}
+            </>
+          )}>
+            <Picker label="Confidence head" value={settings?.checkpoint ?? null} items={checkpointItems}
+              placeholder="No checkpoint" onChange={(checkpoint) => change({ checkpoint })} />
+          </Field>
+          <Field label="Model input, short side" hint={head && settings && settings.short_side !== head.short_side
+            ? `Faster, but the head trained at ${head.short_side} px.` : undefined}>
+            <Picker label="Model input, short side" value={settings ? String(settings.short_side) : null}
+              items={(options?.short_sides ?? []).map((s) => ({ value: String(s), label: `${s} px` }))}
+              onChange={(v) => change({ short_side: Number(v) })} />
+          </Field>
+          <Field label="Precision">
+            <Segmented label="Precision" value={settings?.precision ?? 'fp16'} onChange={(precision) => change({ precision })}
+              items={[{ value: 'fp16', label: 'Half' }, { value: 'fp32', label: 'Full' }]} />
+          </Field>
+          <Field label="Video playback">
+            <Segmented label="Video playback" value={settings?.pacing ?? 'realtime'} onChange={(pacing) => change({ pacing })}
+              items={[{ value: 'realtime', label: 'Real time' }, { value: 'every', label: 'Every frame' }]} />
+          </Field>
+          <div className="flex items-center justify-between gap-3">
+            <Label>Undo the class weight</Label>
+            <Switch aria-label="Undo the class weight" checked={settings?.calibrated ?? true} onCheckedChange={(calibrated) => change({ calibrated })} />
+          </div>
+
+          <hr className="border-border" />
+
+          <Field label="Depth colors">
+            <Picker label="Depth colors" value={depthColors?.name ?? null} items={lutItems} onChange={setDepthLut} />
+          </Field>
+          <Field label="Confidence colors">
+            <Picker label="Confidence colors" value={confidenceColors?.name ?? null} items={lutItems} onChange={setConfidenceLut} />
+          </Field>
+          <Field label={`Confidence over the source, ${blend}%`}>
+            <Slider aria-label="Confidence over the source" value={[blend]} min={0} max={100} step={5}
+              onValueChange={(v) => setBlend(Array.isArray(v) ? v[0] : v)} />
+          </Field>
+
+          <hr className="border-border" />
+
+          <div className="flex items-center justify-between gap-3">
+            <Label>Drop low-confidence depth</Label>
+            <Switch aria-label="Drop low-confidence depth" checked={gate} onCheckedChange={setGate} />
+          </div>
+          <Field label={`Keep cells at or above ${(threshold / 100).toFixed(2)}`}>
+            <Slider aria-label="Confidence threshold" disabled={!gate} value={[threshold]} min={0} max={100} step={1}
+              onValueChange={(v) => setThreshold(Array.isArray(v) ? v[0] : v)} />
+          </Field>
+
+          {frame && (
+            <dl className="mt-auto grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 pt-2 text-xs text-muted-foreground">
+              <dt className="col-span-2 pb-1 text-foreground">Milliseconds per frame</dt>
+              {STAGES.map((stage) => (
+                <div key={stage} className="contents">
+                  <dt>{stage === 'depth' ? 'Depth Anything V2' : stage}</dt>
+                  <dd className="text-right text-foreground">{(frame.header.timing[stage] ?? 0).toFixed(1)}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </aside>
+      </div>
+    </div>
+  )
+}

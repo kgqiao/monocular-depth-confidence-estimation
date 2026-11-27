@@ -1,0 +1,95 @@
+import type { Status } from './api'
+
+export interface FrameHeader {
+  seq: number
+  size: [number, number]
+  grid: [number, number]
+  parts: [string, number][]
+  frame: { index: number; time: number }
+  fps: number
+  timing: Record<string, number>
+}
+
+export interface Frame {
+  header: FrameHeader
+  rgb: ImageBitmap
+  depth: Uint8Array
+  confidence: Uint8Array
+  depthGrid: Uint8Array
+}
+
+type Listener = () => void
+
+/** The socket to the backend. It keeps the newest status and the newest decoded frame, and connects again when the socket closes. */
+export class Stream {
+  status: Status | null = null
+  frame: Frame | null = null
+  connected = false
+  private listeners = new Set<Listener>()
+  private socket: WebSocket | null = null
+  private closed = false
+  private newest = 0
+
+  subscribe = (listener: Listener) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  getStatus = () => this.status
+  getFrame = () => this.frame
+  getConnected = () => this.connected
+
+  private emit() {
+    this.listeners.forEach((l) => l())
+  }
+
+  connect() {
+    this.closed = false
+    const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
+    const socket = new WebSocket(`${protocol}://${location.host}/ws`)
+    socket.binaryType = 'arraybuffer'
+    this.socket = socket
+    socket.onopen = () => {
+      this.connected = true
+      this.emit()
+    }
+    socket.onmessage = (event) => {
+      if (typeof event.data === 'string') {
+        this.status = JSON.parse(event.data)
+        this.emit()
+      } else {
+        void this.decode(event.data as ArrayBuffer)
+      }
+    }
+    socket.onclose = () => {
+      this.connected = false
+      this.emit()
+      if (!this.closed) setTimeout(() => this.connect(), 1000)
+    }
+  }
+
+  close() {
+    this.closed = true
+    this.socket?.close()
+  }
+
+  private async decode(buffer: ArrayBuffer) {
+    const headerLength = new DataView(buffer).getUint32(0, true)
+    const header: FrameHeader = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, headerLength)))
+    const parts: Record<string, Uint8Array> = {}
+    let offset = 4 + headerLength
+    for (const [name, size] of header.parts) {
+      parts[name] = new Uint8Array(buffer, offset, size)
+      offset += size
+    }
+    const rgb = await createImageBitmap(new Blob([parts.rgb as BlobPart], { type: 'image/jpeg' }))
+    if (header.seq < this.newest) {
+      rgb.close()
+      return
+    }
+    this.newest = header.seq
+    this.frame?.rgb.close()
+    this.frame = { header, rgb, depth: parts.depth, confidence: parts.confidence, depthGrid: parts.depth_grid }
+    this.emit()
+  }
+}
