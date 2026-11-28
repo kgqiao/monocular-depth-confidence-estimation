@@ -278,7 +278,7 @@ export default function App() {
                     <Help about="Can a vehicle's distance be trusted?">
                       <p>Each dot is one vehicle in one frame. The orange dots are the selected vehicle.</p>
                       <p>Across: the vehicle's confidence, the mean over the middle of its box. Up: the error of its depth against the lidar points on it, after the depth is scaled to meters with the lidar of that frame.</p>
-                      <p>The vertical line is the confidence threshold. Vehicles to its right count as trusted, and the others get a dashed box on the frames.</p>
+                      <p>The vertical line is the confidence threshold. Vehicles to its right count as trusted, and get a green box with a check on the frames. The others get a dashed yellow box with a question mark.</p>
                       <p>"By distance alone" splits the same dots into the nearest vehicles and the rest, with the same count as the trusted group. The head is useful where its split beats that one.</p>
                     </Help>
                   </h2>

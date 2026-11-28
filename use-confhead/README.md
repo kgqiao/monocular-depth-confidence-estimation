@@ -71,7 +71,7 @@ This view tests what the head was trained for: saying where the depth is wrong. 
 - **Confidence**: the mean confidence over the middle 60% of the box, per side. The rim of a box is mostly background.
 - **Depth error**: the disparity is fitted to all the lidar points of the frame, as the training labels do. The error is the median relative error of that metric depth at the lidar points on the vehicle.
 
-The chart puts one dot per vehicle and frame, confidence against error. The threshold slider splits the dots into trusted and not trusted, and a vehicle below the threshold gets a dashed box on the frames. The line under the chart gives the median error of each group. It also gives the result of splitting the same dots by true distance alone, which is the baseline the head has to beat.
+The chart puts one dot per vehicle and frame, confidence against error. The threshold slider splits the dots into trusted and not trusted, and the frames show it: a trusted vehicle gets a solid green box with a check, and one below the threshold gets a dashed yellow box with a question mark. The line under the chart gives the median error of each group. It also gives the result of splitting the same dots by true distance alone, which is the baseline the head has to beat.
 
 With `m1-no-temporal` at threshold 0.5, over every frame of each clip:
 
