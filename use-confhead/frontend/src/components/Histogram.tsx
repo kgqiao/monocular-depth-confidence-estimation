@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Bins } from '@/lib/render'
 
 interface Props {
   title: string
+  help?: ReactNode
   summary: string
   bins: Bins | null
   /** The color of each bin: its own color in the frame beside it. */
@@ -18,7 +19,7 @@ const WIDTH = 480
 const HEIGHT = 110
 const GAP = 2
 
-export function Histogram({ title, summary, bins, color, describe, axis, marker }: Props) {
+export function Histogram({ title, help, summary, bins, color, describe, axis, marker }: Props) {
   const [hover, setHover] = useState<number | null>(null)
   const n = bins?.kept.length ?? 0
   const peak = bins ? Math.max(1, ...bins.kept.map((k, i) => k + bins.dropped[i])) : 1
@@ -31,7 +32,7 @@ export function Histogram({ title, summary, bins, color, describe, axis, marker 
   return (
     <section className="flex min-w-0 flex-1 flex-col gap-1">
       <header className="flex items-baseline justify-between gap-3 text-sm">
-        <h2 className="font-medium">{title}</h2>
+        <h2 className="flex items-center gap-1.5 font-medium">{title}{help}</h2>
         <p className="truncate text-muted-foreground" aria-live="off">{readout}</p>
       </header>
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT + 4}`} preserveAspectRatio="none" className="h-28 w-full" role="img" aria-label={`${title}. ${summary}`}

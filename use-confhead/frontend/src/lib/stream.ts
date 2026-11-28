@@ -10,7 +10,17 @@ export interface FrameHeader {
   timing: Record<string, number>
   zero_filled: string[]
   /** The vehicles in view: the track number, the box as fractions of the frame (x0, y0, x1, y1), the true distance in meters. */
-  boxes: { track: number; box: [number, number, number, number]; distance: number }[]
+  boxes: {
+    track: number
+    box: [number, number, number, number]
+    distance: number
+    /** Mean confidence over the middle of the box. */
+    confidence: number
+    /** Median relative error of the depth at the lidar points on the vehicle; null without lidar on it. */
+    error: number | null
+    predicted: number | null
+    truth: number | null
+  }[]
 }
 
 export interface Frame {

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Pause, Play, Square } from 'lucide-react'
 import { FramePanel } from '@/components/FramePanel'
+import { Help } from '@/components/Help'
 import { Histogram } from '@/components/Histogram'
 import { Picker, type PickerItem } from '@/components/Picker'
 import { Key, TrackChart } from '@/components/TrackChart'
+import { TrustChart } from '@/components/TrustChart'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
@@ -13,7 +15,7 @@ import { api, type Options, type Settings, type SourceSpec } from '@/lib/api'
 import { gradient, parseLut, type Lut } from '@/lib/luts'
 import { drawBoxes, drawConfidence, drawDepth, drawSource, histogram } from '@/lib/render'
 import { Stream } from '@/lib/stream'
-import { jitter, summarize, TrackLog } from '@/lib/tracks'
+import { jitter, summarize, TrackLog, trustSummary } from '@/lib/tracks'
 
 const stream = new Stream()
 const trackLog = new TrackLog()
@@ -151,8 +153,10 @@ export default function App() {
     const selected = picked !== null && ids.includes(picked) ? picked : ids[0] ?? null
     if (selected === null) return null
     const series = trackLog.series(selected, threshold)
+    const points = trackLog.trustPoints()
     return {
-      ids, selected, series,
+      ids, selected, series, points,
+      trust: trustSummary(points, threshold / 100),
       all: jitter(series.index, series.all),
       confident: jitter(series.index, series.confident),
       summary: summarize(trackLog, threshold),
@@ -172,20 +176,20 @@ export default function App() {
 
   const panels = {
     source: (
-      <FramePanel key="source" title="Source" frame={frame} deps={[showRadar, selectedTrack]} onPick={labels.length ? pick : undefined}
+      <FramePanel key="source" title="Source" frame={frame} deps={[showRadar, selectedTrack, threshold]} onPick={labels.length ? pick : undefined}
         draw={(canvas, f) => {
           drawSource(canvas, f, showRadar)
-          drawBoxes(canvas, f, selectedTrack, labels)
+          drawBoxes(canvas, f, selectedTrack, labels, threshold / 100)
         }}
         note={frame ? `${frame.header.size[0]} × ${frame.header.size[1]}${radarPoints ? `, ${radarPoints} radar points` : ''}` : undefined} />
     ),
     depth: (
-      <FramePanel key="depth" title="Depth" frame={frame} deps={[depthColors, cut, selectedTrack]} onPick={labels.length ? pick : undefined}
+      <FramePanel key="depth" title="Depth" frame={frame} deps={[depthColors, cut, selectedTrack, threshold]} onPick={labels.length ? pick : undefined}
         note={gate && stats ? `${(100 * stats.kept).toFixed(0)}% of cells kept` : 'relative, near is high'}
         draw={(canvas, f) => {
           if (!depthColors) return
           drawDepth(canvas, f, depthColors, cut)
-          drawBoxes(canvas, f, selectedTrack, labels)
+          drawBoxes(canvas, f, selectedTrack, labels, threshold / 100)
         }} />
     ),
     confidence: (
@@ -241,32 +245,68 @@ export default function App() {
               )}
           </div>
           {tracking && live && (
-            <section className="flex h-64 shrink-0 flex-col gap-2 rounded-md bg-background p-3">
-              <header className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
-                <h2 className="font-medium">Depth of one vehicle over time</h2>
-                <Picker label="Vehicle" className="w-44" value={String(tracking.selected)} onChange={(v) => setPicked(Number(v))}
-                  items={tracking.ids.map((id) => ({ value: String(id), label: `${labels[id] ?? `track ${id}`}, ${trackLog.frames(id)} frames` }))} />
-                <Key color="all">All pixels in the box, jitter {percent(tracking.all)}</Key>
-                <Key color="confident">
-                  Pixels at confidence {(threshold / 100).toFixed(2)} or above ({(100 * tracking.series.kept).toFixed(0)}% of the box), jitter {percent(tracking.confident)}
-                </Key>
-                <Key color="truth" dashed>True inverse distance, from the annotation</Key>
-              </header>
-              <TrackChart series={tracking.series} frames={live.frames ?? 1} current={frame ? frame.header.frame.index : null} />
-              <p className="text-xs text-muted-foreground">
-                Jitter is how far a frame's value lies from the midpoint of its two neighbors, as a share of the value.{' '}
-                {tracking.summary
-                  ? `Of ${tracking.summary.tracks} vehicles with enough frames, ${tracking.summary.smoother} are smoother with the filter. Median jitter: ${tracking.summary.all.toFixed(2)}% for all pixels, ${tracking.summary.confident.toFixed(2)}% for confident pixels.`
-                  : 'The comparison over all vehicles appears once a vehicle has 24 frames.'}
-              </p>
-            </section>
+            <div className="flex h-72 shrink-0 gap-3">
+              <section className="flex min-w-0 flex-[3] flex-col gap-2 rounded-md bg-background p-3">
+                <header className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm">
+                  <h2 className="flex items-center gap-1.5 font-medium">
+                    Depth of one vehicle over time
+                    <Help about="Depth of one vehicle over time">
+                      <p>The mean depth inside one vehicle's box, frame by frame. It tests whether dropping low-confidence pixels makes that depth steadier.</p>
+                      <p>Blue takes every pixel in the box. Orange takes only the pixels at or above the confidence threshold. The dashed line is the true inverse distance, from the nuScenes annotation.</p>
+                      <p>Depth is inverse depth, as the model gives it. Each line is divided by its own mean, so the three share one axis.</p>
+                      <p>Jitter is how far a frame's value lies from the midpoint of its two neighbors, as a share of the value. A vehicle that nears at a steady rate scores 0.</p>
+                      <p>Click a box on the source or depth frame to pick the vehicle. Use "Every frame" playback so that no frame is skipped.</p>
+                    </Help>
+                  </h2>
+                  <Picker label="Vehicle" className="w-44" value={String(tracking.selected)} onChange={(v) => setPicked(Number(v))}
+                    items={tracking.ids.map((id) => ({ value: String(id), label: `${labels[id] ?? `track ${id}`}, ${trackLog.frames(id)} frames` }))} />
+                  <Key color="all">All pixels, jitter {percent(tracking.all)}</Key>
+                  <Key color="confident">Confidence {(threshold / 100).toFixed(2)} or above, jitter {percent(tracking.confident)}</Key>
+                  <Key color="truth" dashed>True inverse distance</Key>
+                </header>
+                <TrackChart series={tracking.series} frames={live.frames ?? 1} current={frame ? frame.header.frame.index : null} />
+                {tracking.summary && (
+                  <p className="text-xs text-muted-foreground">
+                    Smoother with the filter: {tracking.summary.smoother} of {tracking.summary.tracks} vehicles. Median jitter {tracking.summary.all.toFixed(2)}% for all pixels, {tracking.summary.confident.toFixed(2)}% filtered.
+                  </p>
+                )}
+              </section>
+              <section className="flex min-w-0 flex-[2] flex-col gap-2 rounded-md bg-background p-3">
+                <header className="flex flex-wrap items-baseline justify-between gap-x-4 text-sm">
+                  <h2 className="flex items-center gap-1.5 font-medium">
+                    Can a vehicle's distance be trusted?
+                    <Help about="Can a vehicle's distance be trusted?">
+                      <p>Each dot is one vehicle in one frame. The orange dots are the selected vehicle.</p>
+                      <p>Across: the vehicle's confidence, the mean over the middle of its box. Up: the error of its depth against the lidar points on it, after the depth is scaled to meters with the lidar of that frame.</p>
+                      <p>The vertical line is the confidence threshold. Vehicles to its right count as trusted, and the others get a dashed box on the frames.</p>
+                      <p>"By distance alone" splits the same dots into the nearest vehicles and the rest, with the same count as the trusted group. The head is useful where its split beats that one.</p>
+                    </Help>
+                  </h2>
+                  <span className="text-muted-foreground">{tracking.points.length} sightings</span>
+                </header>
+                <TrustChart points={tracking.points} selected={tracking.selected} threshold={threshold / 100} labels={labels} />
+                {tracking.trust && (
+                  <p className="text-xs text-muted-foreground">
+                    Median error {(100 * tracking.trust.trusted.error).toFixed(1)}% trusted ({tracking.trust.trusted.count}), {(100 * tracking.trust.rest.error).toFixed(1)}% not trusted ({tracking.trust.rest.count}). By distance alone: {(100 * tracking.trust.nearest.error).toFixed(1)}% and {(100 * tracking.trust.farthest.error).toFixed(1)}%.
+                  </p>
+                )}
+              </section>
+            </div>
           )}
           <div className="flex gap-6 rounded-md bg-background p-3">
             <Histogram title="Depth of grid cells" bins={depthBins} axis={['near', 'far']}
-              summary="relative depth, not meters"
+              summary="relative depth"
+              help={<Help about="Depth of grid cells">
+                <p>How many grid cells lie at each depth, from the nearest on the left to the farthest on the right. Each bar has the color of its depth in the depth frame.</p>
+                <p>The depth is relative: the model gives no meters. With "Drop low-confidence depth" on, the dashed part of a bar is the cells below the threshold.</p>
+              </Help>}
               color={(i) => depthColors?.css[255 - Math.round(((i + 0.5) * 256) / DEPTH_BINS)] ?? 'gray'}
               describe={(i) => `depth step ${i + 1} of ${DEPTH_BINS} from the nearest`} />
-            <Histogram title="Confidence of grid cells" bins={confidenceBins} axis={['0, likely wrong', '1, likely right']}
+            <Histogram title="Confidence of grid cells" bins={confidenceBins}
+              help={<Help about="Confidence of grid cells">
+                <p>How many grid cells have each confidence. Confidence is the head's estimate that the depth of a cell is within {head ? (100 * head.tau).toFixed(0) : 10}% of the truth.</p>
+                <p>The vertical line is the threshold of "Drop low-confidence depth".</p>
+              </Help>} axis={['0', '1']}
               summary={stats ? `mean ${stats.mean.toFixed(2)}${gate ? `, ${(100 * stats.kept).toFixed(0)}% at or above ${(threshold / 100).toFixed(2)}` : ''}` : ''}
               color={(i) => confidenceColors?.css[Math.min(255, Math.round(((i + 0.5) * 256) / CONFIDENCE_BINS))] ?? 'gray'}
               describe={(i) => `confidence ${(i / CONFIDENCE_BINS).toFixed(2)} to ${((i + 1) / CONFIDENCE_BINS).toFixed(2)}`}

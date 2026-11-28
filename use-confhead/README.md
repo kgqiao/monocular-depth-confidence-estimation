@@ -12,7 +12,7 @@ You need `uv`, Node 22, and a Hugging Face login that can read `csci566-depthcon
 cd use-confhead/backend
 uv sync
 uv run use-confhead setup          # depth weights, the m1-features-only head, the Fiji LUT files
-uv run use-confhead nuscenes-video ../../datasets/nuscenes/v1.0-mini --scene scene-0061   # video, radar points, vehicle boxes
+uv run use-confhead nuscenes-video ../../datasets/nuscenes/v1.0-mini --scene scene-0061   # video, radar, vehicle boxes, lidar reference
 
 cd ../frontend
 npm install && npm run build
@@ -61,6 +61,28 @@ The chart shows one vehicle: the mean over all pixels of its box, the mean over 
 Jitter is the number to compare: how far a frame's value lies from the midpoint of its two neighbors, as a share of the value, averaged over the track. A value that changes at a steady rate scores 0. The line under the chart counts the vehicles that are smoother with the filter.
 
 On the two mini clips with `m1-no-temporal`, the result is mixed. At threshold 0.5, the filter is smoother on 7 of 12 vehicles of scene-0061 and 6 of 10 of scene-1094, and the median jitter is the same with and without it (2.5% and 3.2%).
+
+## Can a Vehicle's Distance Be Trusted?
+
+This view tests what the head was trained for: saying where the depth is wrong. A driver-assist system could use it to ignore a distance estimate that it should not act on.
+
+`use-confhead nuscenes-video` also stores the lidar points of every frame, each marked with the vehicle whose 3D box holds it. For each vehicle in each frame, the backend computes two numbers:
+
+- **Confidence**: the mean confidence over the middle 60% of the box, per side. The rim of a box is mostly background.
+- **Depth error**: the disparity is fitted to all the lidar points of the frame, as the training labels do. The error is the median relative error of that metric depth at the lidar points on the vehicle.
+
+The chart puts one dot per vehicle and frame, confidence against error. The threshold slider splits the dots into trusted and not trusted, and a vehicle below the threshold gets a dashed box on the frames. The line under the chart gives the median error of each group. It also gives the result of splitting the same dots by true distance alone, which is the baseline the head has to beat.
+
+With `m1-no-temporal` at threshold 0.5, over every frame of each clip:
+
+| Clip | Trusted | Not trusted | Nearest, same count | The rest by distance |
+|---|---:|---:|---:|---:|
+| scene-0061 (day) | 6.8% of 421 | 15.6% of 279 | 7.0% | 13.8% |
+| scene-1094 (night) | 7.5% of 222 | 9.4% of 347 | not measured | not measured |
+
+In the day clip, confidence separates good from bad distances, and only a little better than distance alone. In the night clip the gap is small. As a ranking of "error above 10%" (AUC, 0.5 is chance), confidence scores 0.74 in the day clip against 0.71 for distance, and 0.61 at night against 0.45.
+
+The metric scale comes from lidar, which a deployed car may not have. The radar fit was tried and is too inaccurate for this: the median distance error with it is 30% to 47%.
 
 ## Frame Rate
 

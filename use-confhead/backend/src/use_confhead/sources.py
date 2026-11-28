@@ -19,7 +19,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .nuscenes_clip import boxes_file, load_boxes, load_radar, sidecar
+from .nuscenes_clip import boxes_file, load_boxes, load_lidar, load_radar, sidecar
 from .paths import VIDEO_DIR, VIDEO_SUFFIXES
 
 PACINGS = ("realtime", "every")
@@ -37,6 +37,7 @@ class Frame:
     time: float  # seconds from the start of the source
     radar: np.ndarray | None = None  # (N, 5) rows of (u, v, z, dt, sweep) in pixels of `image`, when the source has them
     boxes: np.ndarray | None = None  # (N, 6) rows of (track, x0, y0, x1, y1, distance), the box in pixels of `image`
+    lidar: np.ndarray | None = None  # (N, 4) rows of (u, v, z, track) in pixels of `image`, the reference for scoring
 
 
 @dataclass(frozen=True)
@@ -166,6 +167,7 @@ class VideoSource:
         self.frames: int | None = int(self._cap.get(cv2.CAP_PROP_FRAME_COUNT)) or None
         self._next = 0  # index of the frame the next decode gives
         self._radar = load_radar(path)
+        self._lidar = load_lidar(path)
         self._boxes, self.track_labels = load_boxes(path) or (None, [])
         self._t0 = time.perf_counter()
 
@@ -198,7 +200,8 @@ class VideoSource:
         index = self._next - 1
         radar = self._radar[index] if self._radar is not None and index < len(self._radar) else None
         boxes = self._boxes[index] if self._boxes is not None and index < len(self._boxes) else None
-        return Frame(image, index, index / self.fps, radar, boxes)
+        lidar = self._lidar[index] if self._lidar is not None and index < len(self._lidar) else None
+        return Frame(image, index, index / self.fps, radar, boxes, lidar)
 
     def close(self) -> None:
         self._cap.release()

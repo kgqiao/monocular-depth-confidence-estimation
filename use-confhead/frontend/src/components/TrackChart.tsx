@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { YLabel } from '@/components/Help'
 import type { Series } from '@/lib/tracks'
 
 const WIDTH = 1000
@@ -45,7 +46,9 @@ export function TrackChart({ series, frames, current }: Props) {
   const at = hover === null ? -1 : series.index.reduce((best, v, i) => (Math.abs(v - hover) < Math.abs(series.index[best] - hover) ? i : best), 0)
   const show = (v: number) => (Number.isNaN(v) ? 'no data' : v.toFixed(3))
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-1">
+    <div className="flex min-h-0 flex-1 gap-1">
+      <YLabel>inverse depth</YLabel>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1">
       <div className="relative min-h-0 flex-1">
         <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" className="absolute inset-0 h-full w-full" role="img"
           aria-label="Mean inverse depth of the vehicle per frame, each series divided by its own mean"
@@ -65,13 +68,14 @@ export function TrackChart({ series, frames, current }: Props) {
         <span className="absolute bottom-0 left-0 text-xs text-muted-foreground">{lo.toFixed(2)}</span>
       </div>
       <div className="flex justify-between gap-4 text-xs text-muted-foreground">
-        <span>frame 1</span>
+        <span>1</span>
         <span className="truncate">
           {at >= 0
             ? `frame ${series.index[at] + 1}: all pixels ${show(lines.all[at])}, confident pixels ${show(lines.confident[at])}, true ${show(lines.truth[at])}, ${series.truth[at] ? (1 / series.truth[at]).toFixed(1) : '?'} m away`
-            : 'inverse depth, each line divided by its own mean'}
+            : 'frame'}
         </span>
-        <span>frame {frames}</span>
+        <span>{frames}</span>
+      </div>
       </div>
     </div>
   )

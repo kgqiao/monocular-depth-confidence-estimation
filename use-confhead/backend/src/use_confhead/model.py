@@ -22,6 +22,13 @@ pixels by the confidence of their grid cell, in CONFIDENCE_BINS bins. The mean
 disparity of the pixels at or above any confidence threshold follows from
 those sums, so the UI moves the threshold without a new inference.
 
+When a frame also comes with lidar points, each vehicle gets a score against
+them, in `box_scores`. The disparity is fitted to the inverse depth of all the
+lidar points of the frame, as the training labels do. The error of a vehicle
+is the median relative error of that metric depth at the lidar points on the
+vehicle. Its confidence is the mean over the middle of its box, because the
+rim of a box is mostly background.
+
 Depth is the model's disparity: relative inverse depth, larger for nearer
 surfaces. For display it is scaled to 0..255 between its 1st and 99th
 percentile, which are smoothed over frames so that the colors do not flicker.
@@ -40,6 +47,7 @@ from confhead.cache.build import resize, with_disparity
 from confhead.dataset import radar_channels
 from confhead.depth import IMAGENET_MEAN, IMAGENET_STD, PATCH, FrozenDepthAnything, input_size, pick_device, tap_channels
 from confhead.depth_anything_v2.dinov2_layers.attention import MemEffAttention
+from confhead.geometry import fit_scale_shift
 from confhead.head import load_head
 from confhead.items import fit_to_points
 from PIL import Image
@@ -52,6 +60,9 @@ PRECISIONS = ("fp32", "fp16")
 RANGE_PERCENTILES = (1.0, 99.0)
 RANGE_SMOOTHING = 0.9
 CONFIDENCE_BINS = 100
+BOX_CORE = 0.6  # the share of a box, per side and centered, that gives the confidence of its vehicle
+MIN_VEHICLE_POINTS = 5
+SCORE_COLUMNS = ("confidence", "error", "predicted", "truth")
 MIN_FIT_POINTS = 20  # temporal.min_fit_points of the training cache, which the radar fit uses too
 
 
@@ -84,6 +95,7 @@ class FrameResult:
     timing: dict[str, float]  # milliseconds per stage
     zero_filled: tuple[str, ...]  # groups of the head that this frame filled with zeros
     box_stats: np.ndarray | None  # (N, 2, CONFIDENCE_BINS): per box, the disparity sum and the pixel count per bin
+    box_scores: np.ndarray | None  # (N, 4) rows of SCORE_COLUMNS; error and the two distances are NaN without lidar on the vehicle
     radar: np.ndarray | None  # (N, 3) rows of (u, v, z) with u and v as fractions of the frame, when the head used them
 
 
@@ -133,6 +145,35 @@ def box_stats(disparity: np.ndarray, confidence: np.ndarray, boxes: np.ndarray, 
         box_bins = bins[np.ix_(rows[r0:r1], cols[c0:c1])].ravel()
         out[i, 0] = np.bincount(box_bins, weights=disparity[r0:r1, c0:c1].ravel(), minlength=CONFIDENCE_BINS)
         out[i, 1] = np.bincount(box_bins, minlength=CONFIDENCE_BINS)
+    return out
+
+
+def box_scores(disparity: np.ndarray, confidence: np.ndarray, boxes: np.ndarray, lidar: np.ndarray | None,
+               image_size: tuple[int, int]) -> np.ndarray:
+    """(N, 4) rows of SCORE_COLUMNS for boxes (N, 6) of (track, x0, y0, x1, y1, distance).
+
+    The error and the distances in meters are NaN when the frame has no lidar fit or the vehicle has too few points.
+    """
+    gh, gw = confidence.shape
+    out = np.full((len(boxes), len(SCORE_COLUMNS)), np.nan, dtype=np.float32)
+    points = fit = None
+    if lidar is not None and len(lidar):
+        points = with_disparity(lidar, disparity, image_size)  # u, v, z, track, disparity
+        fit = fit_scale_shift(points[:, 4], 1.0 / points[:, 2], MIN_FIT_POINTS)
+    margin = (1 - BOX_CORE) / 2
+    for i, (track, x0, y0, x1, y1, _) in enumerate(boxes):
+        cx0, cx1 = x0 + margin * (x1 - x0), x1 - margin * (x1 - x0)
+        cy0, cy1 = y0 + margin * (y1 - y0), y1 - margin * (y1 - y0)
+        c0, r0 = int(cx0 / image_size[0] * gw), int(cy0 / image_size[1] * gh)
+        c1, r1 = max(int(np.ceil(cx1 / image_size[0] * gw)), c0 + 1), max(int(np.ceil(cy1 / image_size[1] * gh)), r0 + 1)
+        out[i, 0] = confidence[r0:r1, c0:c1].mean()
+        if fit is None:
+            continue
+        on = points[points[:, 3] == track]
+        if len(on) < MIN_VEHICLE_POINTS:
+            continue
+        predicted = fit.depth(on[:, 4].astype(np.float64), 1.0, 80.0)
+        out[i, 1:] = np.median(np.abs(predicted - on[:, 2]) / on[:, 2]), np.median(predicted), np.median(on[:, 2])
     return out
 
 
@@ -206,11 +247,13 @@ class Pipeline:
 
     @torch.inference_mode()
     def infer(self, frame_bgr: np.ndarray, short_side: int | None = None, calibrated: bool = True,
-              radar: np.ndarray | None = None, boxes: np.ndarray | None = None) -> FrameResult:
+              radar: np.ndarray | None = None, boxes: np.ndarray | None = None,
+              lidar: np.ndarray | None = None) -> FrameResult:
         """frame_bgr: (H, W, 3) uint8 as OpenCV reads it. short_side: the model input size, None for the trained one.
 
         radar: (N, 5) rows of (u, v, z, dt, sweep) in pixels of the frame, for the radar channels.
         boxes: (N, 6) rows of (track, x0, y0, x1, y1, distance), the box in pixels of the frame, for `box_stats`.
+        lidar: (N, 4) rows of (u, v, z, track) in pixels of the frame, for `box_scores`.
         calibrated: subtract log(pos_weight) from the logit, which undoes the class weight of the training loss.
         """
         if self.info is None:
@@ -257,9 +300,11 @@ class Pipeline:
             logit = logit - math.log(info.pos_weight)
         probability = torch.sigmoid(-logit)
         confidence = probability.mul(255).round().to(torch.uint8).cpu().numpy()
-        stats = None
+        stats = scores = None
         if boxes is not None and len(boxes):
-            stats = box_stats(disparity.cpu().numpy(), probability.cpu().numpy(), boxes[:, 1:5], (width, height))
+            disparity_np, probability_np = disparity.cpu().numpy(), probability.cpu().numpy()
+            stats = box_stats(disparity_np, probability_np, boxes[:, 1:5], (width, height))
+            scores = box_scores(disparity_np, probability_np, boxes, lidar, (width, height))
         t3 = time.perf_counter()
 
         lo, hi = self._display_range(disp_grid)
@@ -272,4 +317,4 @@ class Pipeline:
         t4 = time.perf_counter()
         timing = {"preprocess": t1 - t0, "depth": t2 - t1, "head": t3 - t2, "display": t4 - t3}
         return FrameResult(rgb, depth, confidence, depth_grid, (lo, hi), {k: v * 1e3 for k, v in timing.items()},
-                           tuple(zero_filled), stats, shown)
+                           tuple(zero_filled), stats, scores, shown)

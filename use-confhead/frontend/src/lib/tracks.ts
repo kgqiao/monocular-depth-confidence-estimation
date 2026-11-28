@@ -7,6 +7,10 @@ export const MIN_FRAMES = 24
 interface Sample {
   index: number
   distance: number
+  confidence: number
+  error: number | null
+  predicted: number | null
+  truth: number | null
   /** Per confidence bin: the disparity sum of the box's pixels, then their count. */
   stats: Float32Array
 }
@@ -27,6 +31,10 @@ export class TrackLog {
       samples.set(frame.header.frame.index, {
         index: frame.header.frame.index,
         distance: box.distance,
+        confidence: box.confidence,
+        error: box.error,
+        predicted: box.predicted,
+        truth: box.truth,
         stats: frame.boxStats.slice(i * size, (i + 1) * size),
       })
     })
@@ -38,6 +46,19 @@ export class TrackLog {
 
   frames(track: number): number {
     return this.tracks.get(track)?.size ?? 0
+  }
+
+  /** Every vehicle and frame that has a depth error against lidar. */
+  trustPoints(): TrustPoint[] {
+    const out: TrustPoint[] = []
+    for (const [track, samples] of this.tracks) {
+      for (const s of samples.values()) {
+        if (s.error !== null && s.predicted !== null && s.truth !== null) {
+          out.push({ track, frame: s.index, confidence: s.confidence, error: s.error, predicted: s.predicted, truth: s.truth })
+        }
+      }
+    }
+    return out
   }
 
   /** The series of one track, with the filtered mean over the pixels in bins at or above `bin`. */
@@ -121,5 +142,37 @@ export function summarize(log: TrackLog, bin: number): Summary | null {
     smoother: pairs.filter(([a, c]) => c < a).length,
     all: median(pairs.map((p) => p[0])),
     confident: median(pairs.map((p) => p[1])),
+  }
+}
+
+export interface TrustPoint {
+  track: number
+  frame: number
+  confidence: number
+  error: number
+  predicted: number
+  truth: number
+}
+
+export interface TrustSummary {
+  trusted: { count: number; error: number }
+  rest: { count: number; error: number }
+  /** The same number of vehicles, chosen as the nearest by true distance instead of by confidence. */
+  nearest: { error: number }
+  farthest: { error: number }
+}
+
+/** Median depth error of the vehicles at or above the confidence threshold and of the rest; null until both groups exist. */
+export function trustSummary(points: TrustPoint[], threshold: number): TrustSummary | null {
+  const trusted = points.filter((p) => p.confidence >= threshold)
+  const rest = points.filter((p) => p.confidence < threshold)
+  if (!trusted.length || !rest.length) return null
+  const byDistance = [...points].sort((a, b) => a.truth - b.truth)
+  const errors = (group: TrustPoint[]) => median(group.map((p) => p.error))
+  return {
+    trusted: { count: trusted.length, error: errors(trusted) },
+    rest: { count: rest.length, error: errors(rest) },
+    nearest: { error: errors(byDistance.slice(0, trusted.length)) },
+    farthest: { error: errors(byDistance.slice(trusted.length)) },
   }
 }

@@ -30,7 +30,7 @@ import cv2
 import numpy as np
 
 from .assets import DEFAULT_RUN, LocalRun, local_runs
-from .model import PRECISIONS, FrameResult, HeadInfo, Pipeline
+from .model import PRECISIONS, SCORE_COLUMNS, FrameResult, HeadInfo, Pipeline
 from .sources import PACINGS, Frame, open_source
 
 log = logging.getLogger("use_confhead.engine")
@@ -79,7 +79,9 @@ def encode_frame(result: FrameResult, frame: Frame, header: dict) -> bytes:
     height, width = frame.image.shape[:2]
     boxes = [] if frame.boxes is None or result.box_stats is None else [
         {"track": int(b[0]), "box": [round(float(v), 4) for v in (b[1] / width, b[2] / height, b[3] / width, b[4] / height)],
-         "distance": round(float(b[5]), 2)} for b in frame.boxes]
+         "distance": round(float(b[5]), 2),
+         **{k: None if np.isnan(v) else round(float(v), 4) for k, v in zip(SCORE_COLUMNS, score)}}
+        for b, score in zip(frame.boxes, result.box_scores)]
     h, w = result.depth.shape
     gh, gw = result.confidence.shape
     head = json.dumps({
@@ -247,7 +249,7 @@ class Engine:
                     if frame is None:
                         continue
                     t1 = time.perf_counter()
-                    result = pipeline.infer(frame.image, settings.short_side, settings.calibrated, frame.radar, frame.boxes)
+                    result = pipeline.infer(frame.image, settings.short_side, settings.calibrated, frame.radar, frame.boxes, frame.lidar)
                     t2 = time.perf_counter()
                     if last is not None:
                         rate = 1.0 / max(t2 - last, 1e-6)

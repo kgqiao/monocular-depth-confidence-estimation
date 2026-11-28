@@ -17,7 +17,8 @@ import cv2
 import numpy as np
 from confhead.geometry import quat_to_mat
 from confhead.items import PointFile, load_points
-from confhead.nuscenes import RADAR_CHANNELS, NuScenes, read_radar
+from confhead.geometry import apply
+from confhead.nuscenes import LIDAR_CHANNEL, RADAR_CHANNELS, NuScenes, read_lidar, read_radar
 
 from .paths import VIDEO_DIR
 
@@ -109,6 +110,36 @@ def project_box(box_to_cam: np.ndarray, size, K: np.ndarray, width: int, height:
     return x0, y0, x1, y1, distance
 
 
+def lidar_file(video: Path) -> Path:
+    return video.with_suffix(".lidar.npz")
+
+
+def load_lidar(video: Path) -> list[np.ndarray] | None:
+    """Per frame, (N, 4) rows of (u, v, z, track) in pixels of the image; None when the video has no lidar file."""
+    path = lidar_file(video)
+    if not path.is_file():
+        return None
+    with np.load(path) as data:
+        points, starts = data["points"], data["starts"]
+    return [points[a:b] for a, b in zip(starts[:-1], starts[1:])]
+
+
+def lidar_in_view(points_global: np.ndarray, global_to_cam: np.ndarray, K: np.ndarray, width: int, height: int,
+                  poses: list) -> np.ndarray:
+    """(N, 4) rows of (u, v, z, track) of the lidar points inside the image; track -1 outside every vehicle box."""
+    track = np.full(len(points_global), -1.0)
+    for number, box_to_global, (w, l, h) in poses:
+        local = apply(np.linalg.inv(box_to_global), points_global)
+        track[(np.abs(local[:, 0]) < l / 2) & (np.abs(local[:, 1]) < w / 2) & (np.abs(local[:, 2]) < h / 2)] = number
+    cam = apply(global_to_cam, points_global)
+    ok = (cam[:, 2] > MIN_DEPTH) & (cam[:, 2] < MAX_DEPTH)
+    cam, track = cam[ok], track[ok]
+    u = K[0, 0] * cam[:, 0] / cam[:, 2] + K[0, 2]
+    v = K[1, 1] * cam[:, 1] / cam[:, 2] + K[1, 2]
+    ok = (u >= 0) & (u < width) & (v >= 0) & (v < height)
+    return np.stack([u[ok], v[ok], cam[ok, 2], track[ok]], axis=1).astype(np.float32)
+
+
 def load_radar(video: Path) -> list[np.ndarray] | None:
     """The (N, 5) radar points of each frame of a video; None when it has no radar file."""
     path = sidecar(video)
@@ -139,11 +170,13 @@ def write_clip(nusc: NuScenes, scene_name: str, camera: str) -> tuple[Path, int,
     radars = {c: [sd for sd in _chain(nusc, first[c]["token"]) if sd["sample_token"] in samples]
               for c in RADAR_CHANNELS if c in first}
     times = {c: np.array([sd["timestamp"] for sd in sds]) for c, sds in radars.items()}
+    sweeps = [sd for sd in _chain(nusc, first[LIDAR_CHANNEL]["token"]) if sd["sample_token"] in samples and nusc._on_disk(sd)]
+    sweep_times = np.array([sd["timestamp"] for sd in sweeps])
 
     VIDEO_DIR.mkdir(parents=True, exist_ok=True)
     out = VIDEO_DIR / f"nuscenes-{scene_name}-{camera}.mp4"
     annotations = Annotations(nusc, scene.samples)
-    writer, per_frame, boxes = None, [], []
+    writer, per_frame, boxes, lidar = None, [], [], []
     for cam_sd in frames:
         view = nusc._view(cam_sd)
         global_to_cam = np.linalg.inv(view.cam_to_global)
@@ -157,8 +190,12 @@ def write_clip(nusc: NuScenes, scene_name: str, camera: str) -> tuple[Path, int,
             files += [PointFile(nusc.dataroot / sd["filename"], read_radar, global_to_cam @ nusc._sensor_to_global(sd),
                                 (sd["timestamp"] - cam_sd["timestamp"]) / 1e6, i) for i, sd in enumerate(kept)]
         per_frame.append(load_points(tuple(files), view, MIN_DEPTH, MAX_DEPTH))
+        poses = list(annotations.poses(cam_sd["timestamp"]))
+        sweep = sweeps[int(np.abs(sweep_times - cam_sd["timestamp"]).argmin())]
+        lidar.append(lidar_in_view(apply(nusc._sensor_to_global(sweep), read_lidar(nusc.dataroot / sweep["filename"])),
+                                   global_to_cam, view.K, view.width, view.height, poses))
         rows = []
-        for number, box_to_global, size in annotations.poses(cam_sd["timestamp"]):
+        for number, box_to_global, size in poses:
             box = project_box(global_to_cam @ box_to_global, size, view.K, view.width, view.height)
             if box is not None:
                 rows.append((number, *box))
@@ -172,6 +209,8 @@ def write_clip(nusc: NuScenes, scene_name: str, camera: str) -> tuple[Path, int,
     writer.release()
     starts = np.concatenate([[0], np.cumsum([len(p) for p in per_frame])])
     np.savez_compressed(sidecar(out), points=np.concatenate(per_frame).astype(np.float32), starts=starts)
+    lidar_starts = np.concatenate([[0], np.cumsum([len(p) for p in lidar])])
+    np.savez_compressed(lidar_file(out), points=np.concatenate(lidar), starts=lidar_starts)
     box_starts = np.concatenate([[0], np.cumsum([len(b) for b in boxes])])
     all_boxes = np.concatenate(boxes)
     np.savez_compressed(boxes_file(out), boxes=all_boxes, starts=box_starts, labels=np.array(annotations.labels))
