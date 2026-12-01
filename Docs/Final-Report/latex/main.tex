@@ -23,7 +23,6 @@
 \usetikzlibrary{positioning, arrows.meta}
 
 % ----------------------------------------------------------------------------
-% Markers for open items. The submitted report has none of them left
 % (rubric gate 6). To list them: grep -n '\\todo\|\\tbd\|\\placeholderfig' sections/*.tex
 % ----------------------------------------------------------------------------
 % Red, bracketed marker for anything still to be written or measured.
@@ -33,26 +32,35 @@
 % A framed box that holds the place of a figure: \placeholderfig{width}{height}{what goes here}
 \newcommand{\placeholderfig}[3]{\fbox{\parbox[c][#2][c]{#1}{\centering\todo{#3}}}}
 
+% Rows of a results table, written by ../figures-src/build_results.py into tables/.
+% The primitive \@@input is used because \input cannot be followed by \bottomrule in a tabular.
+\makeatletter\newcommand{\tablerows}[1]{\@@input tables/#1.tex }\makeatother
+
 % The teaser figure below the authors needs room, so shrink the default title box.
 \setlength\titlebox{3.3cm}
 
 \title{Knowing When Not to Trust Depth:\\
-A Learned Per-Pixel Confidence Head for Monocular Depth\\
-in Adverse Driving Conditions}
+Confidence Head for Monocular Depth Estimation\\
+in Self-Driving Applications}
 
-\author{Nathan Aday, Alejandro Arteaga, Nathan Bao, Katherine Qiao, Varad Jaideep Tawde}
+\author{Nathan Bao, Nathan Aday, Varad Jaideep Tawde, Katherine Qiao, Alejandro Arteaga}
 
 \begin{document}
 
-% Teaser. It still shows one cache entry (the inputs and the label). For the final
-% report, replace it with a result: one night or rain image, its lidar AbsRel, and the
-% head's confidence map side by side (src/evals/plot.py, qualitative_figure). The cache
-% entry figure then moves to Appendix C.
+% Teaser. The poster's result grid: day, rain, and night frames with the flip baseline,
+% the camera-only head (m1-features-only), and the lidar check. The cache entry figure
+% (figures/cache-entry-preview.png) belongs in Appendix C.
 \makeatletter
 \g@addto@macro\@maketitle{%
   \begin{center}
-    \includegraphics[width=0.46\textwidth]{figures/cache-entry-preview.png}
-    \captionof{figure}{\todo{Replace with image / lidar AbsRel / confidence of one adverse-condition frame.} One cache entry (nuScenes scene-0553, CAM\_FRONT, day). Top: the image with projected keyframe lidar, and the Depth Anything V2 prediction after the lidar fit. Middle: the temporal spread input and the first three principal components of the 64 decoder features. Bottom: the lidar AbsRel label on the grid, and the radar residual input. The head reads the middle-left temporal spread and the three right-hand quantities, with a radar validity mask that is not shown, and must predict the bottom-left map. Two panels differ from what the head sees. The top-right depth is in meters after the lidar fit, while the head reads the disparity divided by its image mean, and the bottom-left AbsRel is drawn before thresholding at $\tau = 0.10$.}
+    \includegraphics[width=\textwidth]{figures/ause-view-comparisons.png}
+    \captionof{figure}{
+      Depth confidence on three nuScenes validation frames: day, rain, and night.
+      Columns, left to right: the camera image; the flip-disagreement baseline; our camera-only head, which reads the decoder features of the frozen Depth Anything V2 and no other input; and the lidar check.
+      In the two confidence maps, green marks high confidence and red marks low confidence.
+      In the lidar check, a labeled cell is green where the depth is within $\tau = 0.10$ AbsRel of lidar and red where it is not, so a good confidence map is red where the lidar check is red.
+      The head has the lower AUSE (lower is better) in all three frames. 
+      }
     \label{fig:teaser}
   \end{center}
   \vskip 0.05in}
@@ -66,13 +74,12 @@ in Adverse Driving Conditions}
 % and in ../README.md.
 % ----------------------------------------------------------------------------
 \input{sections/abstract}
-\input{sections/introduction}   % 1  Introduction               0.9 page
-\input{sections/related-work}   % 2  Related Work               0.8 page
-\input{sections/method}         % 3  Method                     1.5 pages
-\input{sections/setup}          % 4  Experimental Setup         1.2 pages
-\input{sections/results}        % 5  Results                    2.3 pages
-\input{sections/discussion}     % 6  Discussion and Limitations 0.6 page
-\input{sections/conclusion}     % 7  Conclusion and Future Work 0.3 page
+\input{sections/introduction}   % 1  Introduction (with related work)  to the end of page 2
+\input{sections/method}         % 2  Method                     1.5 pages
+\input{sections/setup}          % 3  Experimental Setup         1.2 pages
+\input{sections/results}        % 4  Results                    2.3 pages
+\input{sections/discussion}     % 5  Discussion and Limitations 0.6 page
+\input{sections/conclusion}     % 6  Conclusion and Future Work 0.3 page
 
 \bibliography{references}
 

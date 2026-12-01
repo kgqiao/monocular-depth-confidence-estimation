@@ -7,5 +7,13 @@
 % Rubric gate 1: every claim here points to a number, table, or figure in the body.
 % ============================================================================
 \begin{abstract}
-Monocular depth models such as Depth Anything V2 return a depth value for every pixel and no indication of which values to trust. We train a small convolutional head that reads the frozen depth model's decoder features, its predicted depth, the temporal spread of depth across neighboring frames, and two radar channels, and outputs per cell the probability that the depth error exceeds a fixed threshold. Labels come from lidar projected into the camera image, so no hand annotation is needed. On nuScenes, we train 18 heads that differ in their inputs, radar settings, label threshold, and training data, on a cache of all 204,894 trainval camera images.\footnote{\raggedright Code: \url{https://github.com/kgqiao/monocular-depth-confidence-estimation}} \todo{Two or three sentences with the headline numbers once the scores are final. (1) AUSE and AURG of the best head that needs no lidar at inference, against flip disagreement and the oracle. (2) The gap between day, rain, and night. (3) What the input ablation shows: decoder features, temporal spread, radar. Then one closing sentence on what this means for a consumer of the depth.}
+Monocular depth models such as Depth Anything V2 return a depth map and no indication of which values to trust.
+\href{https://huggingface.co/csci566-depthconf/confhead}{We train a convolutional head} on the decoder features of the frozen depth model.
+The head outputs a confidence map: the probability that the depth error in that image cell exceeds a fixed threshold.
+Labels come from lidar projected into the camera image and inference needs only the camera.
+On the nuScenes validation split, this camera-only head ranks depth errors with a 56\% lower sparsification error (AUSE) than the flip-disagreement baseline.
+It beats that baseline by day, in rain, and at night, although night remains hardest, with about twice the ranking error of day.
+Adding the predicted depth, the temporal spread of depth across frames, and radar as inputs improves the ranking only marginally: the decoder features carry the signal.
+A consumer can thus discard unreliable depth from the camera alone.%
+\footnote{Code: \href{https://github.com/kgqiao/monocular-depth-confidence-estimation}{github.com/kgqiao/\\monocular-depth-confidence-estimation}}
 \end{abstract}

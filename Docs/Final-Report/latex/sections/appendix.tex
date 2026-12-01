@@ -11,8 +11,29 @@
 %
 % A, B, and C are carried over from the midterm report (Progress So Far and
 % Initial Results), with the numbers of the complete cache where a committed
-% file gives them (confhead/results/model_checkpoints.md,
-% confhead/guides/run-matrix.md) and a \todo where none does.
+% file or the Hugging Face repositories give them (confhead/results/,
+% confhead/guides/run-matrix.md, csci566-depthconf/confhead and
+% csci566-depthconf/confcache-v2).
+%
+% NOT RESOLVED, and therefore removed from the text (checked on 2026-11-30
+% against the repository at 8adc128 and the two Hugging Face repositories).
+% None of these has a source for the complete trainval cache:
+%   1. Statistics of the trainval cache as a whole: build time, lidar and
+%      radar points per image, share of images with a lidar fit and with a
+%      radar fit, share of labeled cells, share of positive labels, median
+%      AbsRel by day and at night, median radar residual. The cache summary
+%      that examples/build_cache.py writes exists for mini only
+%      (confhead/results/cache-nuscenes-mini-g2.md). Table tab:cachestats now
+%      holds the mini cache alone.
+%   2. Radar coverage on the complete cache (examples/radar_coverage.py): the
+%      share of grid cells the validity channel marks, the share of labeled
+%      cells with a radar cell, and the share of images whose radar fit
+%      fails. The only measurement is on the 149,410 entries of the partial
+%      cache (confhead/guides/run-matrix.md), which the report does not use.
+%   3. The share of labels on the ego body (D8) and on bleed-through returns
+%      (D9) on the grid. Only the two measurements on mini pixels exist.
+%   4. The number of training images whose lidar fit is rejected (D13). The
+%      count for the validation split is known and is given.
 % ============================================================================
 
 % ============================================================================
@@ -20,7 +41,7 @@
 \label{app:deviations}
 % Every row must be closed in the submitted report: no "Open".
 
-Table~\ref{tab:deviations} lists where the implementation departs from the pre-proposal and the internal plan of the first run. We accept three of them as deviations, each with a reason. MC dropout is dropped because every dropout rate in the Depth Anything V2 encoder is zero and the decoder has none, so repeated passes are identical; flip disagreement covers its role. Predictions are on the $132 \times 74$ grid rather than at image resolution; every method is scored on the same labeled cells, so the grid costs each one equally. The label share is about 25\% of cells rather than ``under 1\% of pixels''; both are true, since a cell covers about 150 pixels and carries a label when one lidar point falls in it. \todo{Say what became of the frame selector, the second dataset, and the occupancy stretch goal, in one sentence each, with a pointer to Sections~\ref{sec:downstream} and~\ref{sec:conclusion}.}
+Table~\ref{tab:deviations} lists where the implementation departs from the pre-proposal and the internal plan of the first run. We accept three of them as deviations, each with a reason. MC dropout is dropped because every dropout rate in the Depth Anything V2 encoder is zero and the decoder has none, so repeated passes are identical; flip disagreement covers its role. Predictions are on the $132 \times 74$ grid rather than at image resolution; every method is scored on the same labeled cells, so the grid costs each one equally. The label share is about 25\% of cells rather than ``under 1\% of pixels''; both are true, since a cell covers about 150 pixels and carries a label when one lidar point falls in it. Three parts of the proposal were not carried out. The frame selector, a rule that ranks whole frames by the variance of their depth, was not built. The second dataset with fog and snow and the occupancy experiment on Occ3D remain future work (Section~\ref{sec:conclusion}).
 
 \begin{table*}[t]
   \centering
@@ -36,14 +57,14 @@ Table~\ref{tab:deviations} lists where the implementation departs from the pre-p
     D3 & Feature map & \texttt{path\_1}, 128 ch.\ at $528 \times 296$ & \texttt{output\_conv1}, 64 ch.\ at $132 \times 74$ & Within the scope form \\
     D4 & Temporal channel & Deferred to Run 2 & Built: relative std of inverse depth, 4 extra passes & Follows the scope form \\
     D5 & Depth channel & $D/80$ in meters & Disparity over its image mean & Follows from D1 \\
-    D6 & Radar residual & Clipped to $[0,1]$, radius 2, keyframe sweep & Unclipped, radius 1, 5 sweeps, radar fit; empty when the fit fails (\todo{Refresh; 17.0\% of the partial cache}) & Settings tested in Section~\ref{sec:design-ablation} \\
+    D6 & Radar residual & Clipped to $[0,1]$, radius 2, keyframe sweep & Unclipped, radius 1, 5 sweeps, radar fit; empty when the fit fails & Settings tested in Appendix~\ref{sec:design-ablation} \\
     D7 & Label placement & Bilinear sample at each lidar pixel & Nearest point wins a grid cell & Decided \\
-    D8 & CAM\_BACK ego body & Drop lidar hidden by the trunk (3.2\% of CAM\_BACK on mini) & \todo{Masked, or not} & \todo{Close} \\
-    D9 & Occlusion bleed-through & Not covered & \todo{Removed, or not} (0.35\% of lidar pixels on mini) & \todo{Close} \\
+    D8 & CAM\_BACK ego body & Drop lidar hidden by the trunk (3.2\% of CAM\_BACK on mini) & Not masked; the returns remain as labels & Stated in Section~\ref{sec:labels} \\
+    D9 & Occlusion bleed-through & Not covered & Removed only where the nearest-point rule applies (0.35\% of lidar pixels on mini) & Stated in Section~\ref{sec:labels} \\
     D10 & Data & Full nuScenes with train/dev/report splits & Complete trainval cache of 204,894 images; dev split is 10\% of the train scenes; scores on the official validation split & Done \\
     D11 & Weather tag & Decide how to count ``night, after rain'' & BEVCar division: such a scene is night (3 scenes) & Decided \\
-    D12 & Label gate & Positive rate within 5--70\% on train & \todo{Refresh; 37.6\% positive on the partial cache} & Inside gate \\
-    D13 & Images with no fit & Not covered & \todo{Dropped and counted, or labeled} & \todo{Close} \\
+    D12 & Label gate & Positive rate within 5--70\% on train & 37.6\% positive on the 256 training images that set the class weight & Inside gate \\
+    D13 & Images with no fit & Not covered & Empty label mask: left out of the loss and of the scores (187 of the 36,114 validation images) & Decided \\
     D14 & Checkpoint choice & Lowest dev AUSE & Lowest dev loss; AUSE computed afterwards & Decided \\
     \bottomrule
   \end{tabular}
@@ -58,48 +79,27 @@ Table~\ref{tab:deviations} lists where the implementation departs from the pre-p
 % Add the AUSE and AURG of every run once scored, so that this table is the
 % complete record and Tables 5 and 6 of the body are extracts of it.
 
-Table~\ref{tab:runs} lists the 18 heads trained on the complete cache. Every run trained for 8 epochs, and in every run the best epoch is the last or the one before it. The dev loss shows that a run learned; the scores on the validation split decide which run is best.
+Table~\ref{tab:runs} lists the 18 heads trained on the complete cache. Every run trained for 8 epochs, and in every run the best epoch is the last or the one before it (Figure~\ref{fig:losscurve}). The dev loss shows that a run learned; the scores on the validation split decide which run is best.
 
 \begin{table*}[t]
   \centering
   \small
-  \setlength{\tabcolsep}{5pt}
-  \begin{tabular}{@{}c l l r r r r@{}}
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}c l l r r r r r@{}}
     \toprule
-    \textbf{Stage} & \textbf{Run} & \textbf{What changes from the baseline} & \textbf{Ch.} & \textbf{Dev loss} & \textbf{AUSE} $\downarrow$ & \textbf{AURG} $\uparrow$ \\
+    \textbf{Stage} & \textbf{Run} & \textbf{What changes from the baseline} & \textbf{Ch.} & \textbf{Dev loss} & \textbf{AUSE} $\downarrow$ & \textbf{AURG} $\uparrow$ & \textbf{AUROC} $\uparrow$ \\
     \midrule
-    0 & \texttt{run-v1-radar} & Nothing: the baseline & 68 & 0.5589 & \tbd & \tbd \\
-    0 & \texttt{run-v1-radar-repeat} & Nothing: a repeat of the baseline & 68 & 0.5581 & \tbd & \tbd \\
-    0 & \texttt{run-v0-no-radar} & No radar & 66 & 0.5580 & \tbd & \tbd \\
-    \midrule
-    1 & \texttt{m1-no-depth} & No depth channel & 67 & 0.5607 & \tbd & \tbd \\
-    1 & \texttt{m1-no-temporal} & No temporal spread & 67 & 0.5648 & \tbd & \tbd \\
-    1 & \texttt{m1-features-only} & Decoder features alone & 64 & 0.5683 & \tbd & \tbd \\
-    1 & \texttt{m1-no-features} & No decoder features & 4 & 0.6129 & \tbd & \tbd \\
-    1 & \texttt{m1-depth-only} & Depth channel alone & 1 & 0.6368 & \tbd & \tbd \\
-    1 & \texttt{m1-temporal-only} & Temporal spread alone & 1 & 0.6713 & \tbd & \tbd \\
-    1 & \texttt{m1-seed1} & Seed 1, which also picks other dev scenes & 68 & 0.5622$^{\dagger}$ & \tbd & \tbd \\
-    \midrule
-    2 & \texttt{m2-radar-lidar-fit} & Radar residual from the lidar fit & 68 & 0.5534 & \tbd & \tbd \\
-    2 & \texttt{m2-radius0} & Radar radius 0 & 68 & 0.5591 & \tbd & \tbd \\
-    2 & \texttt{m2-radius2} & Radar radius 2 & 68 & 0.5581 & \tbd & \tbd \\
-    2 & \texttt{m2-sweeps1} & The keyframe radar sweep only & 68 & 0.5582 & \tbd & \tbd \\
-    \midrule
-    3 & \texttt{m3-tau005} & $\tau = 0.05$ & 68 & 0.4362$^{\ast}$ & \tbd & \tbd \\
-    3 & \texttt{m3-tau02} & $\tau = 0.2$ & 68 & 0.6349$^{\ast}$ & \tbd & \tbd \\
-    \midrule
-    6 & \texttt{m6-maxdepth50} & Label depth range up to 50\,m & 68 & 0.5633$^{\ast}$ & \tbd & \tbd \\
-    6 & \texttt{m6-quarter-data} & 38,000 train images per epoch, a quarter & 68 & 0.5664 & \tbd & \tbd \\
+    \tablerows{runs}
     \bottomrule
   \end{tabular}
-  \caption{The 18 heads trained on the complete cache (152,124 training images), with the lowest dev loss of each and its scores on the validation split. $^{\ast}$Other labels, so the dev loss is not comparable with the other runs. $^{\dagger}$Other dev scenes. Stages 4 (learning rate, 16 epochs, head width) and 5 (final seeds) \todo{Were not run / add their rows}. \todo{Fill the score columns.}}
+  \caption{The 18 heads trained on the complete cache (152,124 training images), with the lowest dev loss of each and its scores on the validation split. $^{\ast}$Other labels, so the dev loss is not comparable with the other runs. $^{\dagger}$Other dev scenes. $^{\ddagger}$Scored on a depth clipped at 50\,m, so not comparable with the other runs. The AUROC of a run marked $^{\ast}$ is against its own labels. Scores are means over the 35,927 scored validation images. Stages 4 (learning rate, 16 epochs, head width) and 5 (final seeds) were not run.}
   \label{tab:runs}
 \end{table*}
 
 \begin{figure*}[t]
   \centering
-  \placeholderfig{0.95\textwidth}{5cm}{Train and dev loss per epoch of the 18 runs, drawn from the \texttt{history.json} of each run folder in \texttt{csci566-depthconf/confhead}. The midterm figure (\texttt{figures/run-losses.pdf}) shows the ten partial-cache runs and must not be reused.}
-  \caption{\todo{Caption. Say what color and line style encode.}}
+  \includegraphics[width=\textwidth]{figures/losscurve.pdf}
+  \caption{Train and dev loss per epoch of the 18 heads, from the \texttt{history.json} of each run. (a, b) The 15 runs that share the labels of the baseline. The color names the input set. The baseline, its repeat, and the four radar settings read all inputs on the same dev scenes and share one color, because their curves coincide at this scale; the dotted line is the other seed, which also draws other dev scenes, and the dashed line the run with a quarter of the images per epoch. (c) The three runs trained on other labels, whose loss is not comparable with that of the others, with the baseline for reference; each line end gives the lowest dev loss of the run.}
   \label{fig:losscurve}
 \end{figure*}
 
@@ -108,39 +108,36 @@ Table~\ref{tab:runs} lists the 18 heads trained on the complete cache. Every run
 \label{app:cache}
 % Keep this to what a reader needs in order to rebuild the cache.
 
-\paragraph{Build.} We downloaded full nuScenes v1.0 (trainval and test, over 800\,GB) to the cluster of the USC Center for Advanced Research Computing (CARC) and built the cache of head inputs for the trainval camera images as a 16-shard GPU job array. The cache holds 204,894 entries from all 850 scenes. Each entry is one \texttt{.npz} plus one \texttt{.json}: the fp16 feature map, the disparity grid, the temporal spread and its frame count, the lidar and radar points with the model disparity at each, and the two fits. Labels and radar channels are computed when an entry loads, so $\tau$, the radar radius, and the choice of fit are settings rather than rebuilds. A fingerprint of the content settings lets a stopped build resume. A first build missed about a quarter of the entries; we built the missing entries and retrained every head on the complete cache, and no number in this report comes from the partial cache. \todo{Confirm the last clause once every \textbackslash todo that says ``refresh'' is closed.} Training runs as a single-GPU batch job and resumes from the last checkpoint.
+\paragraph{Build.} We downloaded full nuScenes v1.0 (trainval and test, over 800\,GB) to the cluster of the USC Center for Advanced Research Computing (CARC) and built the cache of head inputs for the trainval camera images as a 16-shard GPU job array. The cache holds 204,894 entries from all 850 scenes, 289\,GB on disk, and is kept on Hugging Face as 34 compressed shards (\texttt{csci566-depthconf/confcache-v2}). Each entry is one \texttt{.npz} plus one \texttt{.json}: the fp16 feature map, the disparity grid, the temporal spread and its frame count, the lidar and radar points with the model disparity at each, and the two fits. Labels and radar channels are computed when an entry loads, so $\tau$, the radar radius, and the choice of fit are settings rather than rebuilds. A fingerprint of the content settings lets a stopped build resume. A first build missed about a quarter of the entries; we built the missing entries and retrained every head on the complete cache, and no number in this report comes from the partial cache. Training runs as a single-GPU batch job and resumes from the last checkpoint.
 
-\paragraph{Statistics.} Table~\ref{tab:cachestats} summarizes the development cache built on nuScenes v1.0-mini and the trainval cache, both at the $132 \times 74$ grid. Labels cover a quarter of the grid cells, and 37\% of the labeled cells of mini are positive at $\tau = 0.10$. Night is harder: the median per-image AbsRel on mini is 0.052 by day and 0.079 at night, and the only mini images with no usable lidar fit are four night frames. Both medians are measured after the per-image lidar fit, so they describe the shape of the depth under the best scale and shift. The radar residual is noisy: on mini its median is 0.25 under the radar fit and 0.28 under the lidar fit, about five times the lidar-measured depth error, and 13.5\% of mini images have no radar fit at all. The likely cause is that nuScenes radar has no elevation, so a radar point can project onto a pixel showing another surface.
+\paragraph{Statistics.} Table~\ref{tab:cachestats} summarizes the development cache built on nuScenes v1.0-mini at the $132 \times 74$ grid; Table~\ref{tab:labelcounts} gives the label statistics of the validation split of the trainval cache. On mini, labels cover a quarter of the grid cells, and 37\% of the labeled cells of mini are positive at $\tau = 0.10$. Night is harder: the median per-image AbsRel on mini is 0.052 by day and 0.079 at night, and the only mini images with no usable lidar fit are four night frames. Both medians are measured after the per-image lidar fit, so they describe the shape of the depth under the best scale and shift. The radar residual is noisy: on mini its median is 0.25 under the radar fit and 0.28 under the lidar fit, about five times the lidar-measured depth error, and 13.5\% of mini images have no radar fit at all and so get an all-zero radar residual and validity. The likely cause is that nuScenes radar has no elevation, so a radar point can project onto a pixel showing another surface.
 
 \begin{table}[t]
   \centering
   \small
   \setlength{\tabcolsep}{2pt}
-  \begin{tabular}{@{}l r r@{}}
+  \begin{tabular}{@{}l r@{}}
     \toprule
-    & \textbf{mini ($\times 2$)} & \textbf{trainval ($\times 2$)} \\
+    & \textbf{mini ($\times 2$)} \\
     \midrule
-    Camera images & 2,424 & 204,894 \\
-    Cache entries & 2,424 & 204,894 \\
-    Cache size & 3.43\,GB & \tbd \\
-    Build time & 42\,min & \tbd \\
-    Lidar points / image & 3,613 & \tbd \\
-    Radar points / image (5 sweeps) & 150 & \tbd \\
-    Images with a lidar fit & 99.8\% & \tbd \\
-    Images with a radar fit & 86.5\% & \tbd \\
-    Labeled cells & 26.2\% & \tbd \\
-    Positive labels ($\tau = 0.10$) & 37.2\% & \tbd \\
-    Median AbsRel, day / night & 0.052 / 0.079 & \tbd \\
-    Median radar residual & 0.25 & \tbd \\
+    Camera images and cache entries & 2,424 \\
+    Cache size & 3.43\,GB \\
+    Build time & 42\,min \\
+    Lidar points / image & 3,613 \\
+    Radar points / image (5 sweeps) & 150 \\
+    Images with a lidar fit & 99.8\% \\
+    Images with a radar fit & 86.5\% \\
+    Labeled cells & 26.2\% \\
+    Positive labels ($\tau = 0.10$) & 37.2\% \\
+    Median AbsRel, day / night & 0.052 / 0.079 \\
+    Median radar residual & 0.25 \\
     \bottomrule
   \end{tabular}
-  \caption{Statistics of the cached head inputs and labels. ``$\times 2$'' names the grid, twice the ViT patch grid ($132 \times 74$); the image count is unchanged. The radar residual is under the radar fit. \todo{Fill the trainval column from the summary of the complete cache.}}
+  \caption{Statistics of the head inputs and labels of the development cache, built on nuScenes v1.0-mini. ``$\times 2$'' names the grid, twice the ViT patch grid ($132 \times 74$). The radar residual is under the radar fit.}
   \label{tab:cachestats}
 \end{table}
 
-\paragraph{Label pitfalls.} We measured two label pitfalls on mini: 3.2\% of CAM\_BACK lidar pixels fall on the ego vehicle's trunk, and about 0.35\% of lidar pixels are returns from behind a nearer object that bleed through. Both place labels on surfaces the camera does not see. The rule that the nearest point wins a cell already removes a bleed-through return whenever a return from the nearer object falls in the same cell. \todo{Say how D8 and D9 were settled and what share survives on the grid.}
-
-\paragraph{Radar coverage.} \todo{Refresh on the complete cache with \texttt{radar\_coverage.py}. On the partial cache, with the training settings (radius 1, every sweep), the radar validity channel marked 3.4\% of the grid cells (6.2\% at radius 2, 1.7\% with the keyframe sweep only), only 4.8\% of the lidar-labeled cells had a valid radar cell on them, and the radar fit failed on 17.0\% of images (32\% for the two back-side cameras).} Images with no radar fit get an all-zero radar residual and validity, so a loss computed on labeled cells can barely move with radar.
+\paragraph{Label pitfalls.} We measured two label pitfalls on mini: 3.2\% of CAM\_BACK lidar pixels fall on the ego vehicle's trunk, and about 0.35\% of lidar pixels are returns from behind a nearer object that bleed through. Both place labels on surfaces the camera does not see. The rule that the nearest point wins a cell already removes a bleed-through return whenever a return from the nearer object falls in the same cell. We apply no other mask, so the remaining returns of both kinds are labels (Section~\ref{sec:labels}).
 
 % ============================================================================
 \section{Additional Results}
@@ -152,7 +149,23 @@ Table~\ref{tab:runs} lists the 18 heads trained on the complete cache. Every run
 % at evaluation; the per-image AUROC with the count of single-class images
 % left out per condition.
 
-\todo{Add the tables and figures that the body refers to, or delete this section.}
+\subsection{Design Ablations}
+\label{sec:design-ablation}
+
+Figure~\ref{fig:design-ablation} shows the paired AUSE difference from the baseline for each run that changes one design choice, on all validation images; Table~\ref{tab:runs} lists the scores. Section~\ref{sec:input-ablation} summarizes the outcome.
+
+\textbf{No radar setting makes radar useful.} A radius of 0 or 2 cells, the keyframe sweep alone, and a residual computed from the lidar fit all stay within $1.5 \times 10^{-4}$ of the baseline, about 0.5\% of its AUSE, and only the last has an interval that excludes zero, on the side of a higher AUSE.
+
+\textbf{The label threshold matters more than any input but the features.} AUSE is computed on the AbsRel itself, so it compares heads trained with different thresholds. Training at $\tau = 0.05$ raises it by 12.3 [10.0, 14.6], or 4\%; training at $\tau = 0.2$ lowers it by 3.4 [1.1, 5.9]. A stricter threshold spends the head on separating small errors, which matter little to the mean error that sparsification measures. The AUROC, ECE, and Brier score of these two runs are measured against their own labels and are not compared with the others.
+
+\textbf{More data and another seed change nothing.} A head trained on a quarter of the images per epoch is within $-0.7$ [$-2.2$, $+0.6$] of the baseline, and another seed, which also draws other dev scenes, within $-0.9$ [$-2.0$, $+0.2$]. For a head of 94,657 weights the 152,124 training images are more than enough. The run with labels up to 50\,m is scored on a depth clipped at 50\,m, so its AUSE is not comparable and it is left out of the figure.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/design-ablation.pdf}
+  \caption{Design ablations on all validation images: the AUSE of each run minus that of the baseline \texttt{run-v1-radar}, in units of $10^{-4}$, with its paired 95\% interval over scenes. Each run changes one setting. The gray band is the interval of the repeat of the baseline. The AUSE of the baseline is $278 \times 10^{-4}$.}
+  \label{fig:design-ablation}
+\end{figure}
 
 % ============================================================================
 \section{Reproducibility}
@@ -160,8 +173,10 @@ Table~\ref{tab:runs} lists the 18 heads trained on the complete cache. Every run
 % Rubric gate 7: commit, checkpoints, configs, and one
 % script per figure and table.
 
-\paragraph{Code.} The code is at \url{https://github.com/kgqiao/monocular-depth-confidence-estimation}; the results of this report are from commit \todo{Commit hash or tag}. The library is in \texttt{confhead/}, with the evaluation metrics in \texttt{confhead/src/evals} and their tests in \texttt{confhead/tests}.
+\paragraph{Code.} The code is at \url{https://github.com/kgqiao/monocular-depth-confidence-estimation}; the heads were trained at commit \texttt{022e800}, which the \texttt{config.json} of every run records, and the per-image score files behind every table and figure are those of commit \texttt{8adc128}. The library is in \texttt{confhead/}, with the evaluation metrics in \texttt{confhead/src/evals} and their tests in \texttt{confhead/tests}.
 
-\paragraph{Checkpoints.} Every run folder is on Hugging Face in \texttt{csci566-depthconf/confhead}, with the best and last checkpoints (\texttt{best.pt}, \texttt{last.pt}), every setting (\texttt{config.json}), and the loss of each epoch (\texttt{history.json}). The runs take different input channels, so a checkpoint loads together with the list of inputs it was trained on. The model card of the repository is rebuilt from these records. \todo{Say whether the repository is public at submission; it is gated today.}
+\paragraph{Checkpoints.} Every run folder is on Hugging Face in \texttt{csci566-depthconf/confhead}, with the best and last checkpoints (\texttt{best.pt}, \texttt{last.pt}), every setting (\texttt{config.json}), and the loss of each epoch (\texttt{history.json}). The runs take different input channels, so a checkpoint loads together with the list of inputs it was trained on. The model card of the repository is rebuilt from these records. The repository is gated: access is granted on request.
 
-\paragraph{Commands.} The default settings are in \texttt{confhead/configs/train-trainval.toml} and the runs in \texttt{confhead/configs/run-matrix.toml}; \texttt{confhead train run configs/run-matrix.toml} trains them. A trained head is scored with \texttt{examples/evaluate\_head.py}, the flip baseline with \texttt{examples/run\_flip\_baseline.py}, and the tables are built with \texttt{examples/build\_results\_table.py}. \todo{One line per table and figure of the report with the command that makes it; the figure scripts go in \texttt{Docs/Final-Report/figures-src}.}
+\paragraph{Commands.} The default settings are in \texttt{confhead/configs/train-trainval.toml} and the runs in \texttt{confhead/configs/run-matrix.toml}; \texttt{confhead train run configs/run-matrix.toml} trains them. A trained head is scored with \texttt{examples/evaluate\_head.py}, the flip baseline with \texttt{examples/run\_flip\_baseline.py}, and both write per-image score files to \texttt{confhead/results/}.
+
+\paragraph{Tables and figures.} The scripts are in \texttt{Docs/Final-Report/figures-src}. \texttt{build\_results.py} reads the score files and writes the rows of Tables~\ref{tab:labelcounts}, \ref{tab:main}, \ref{tab:conditions}, \ref{tab:input-ablation}, and~\ref{tab:runs}, Figures~\ref{fig:scene-scatter} and~\ref{fig:design-ablation}, and \texttt{results\_numbers.md}, which lists every number that Section~\ref{sec:results} quotes. \texttt{plot\_losscurve.py} draws Figure~\ref{fig:losscurve} from the \texttt{history.json} files. Figure~\ref{fig:pipeline} is drawn in TikZ (\texttt{latex/figures/pipeline.tex}), and Table~\ref{tab:cachestats} is the summary that \texttt{examples/build\_cache.py} writes, kept as \texttt{cache-nuscenes-mini-g2.md} in \texttt{confhead/results/}. Figure~\ref{fig:teaser} was composed by hand and has no script.

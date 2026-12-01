@@ -3,7 +3,7 @@
 The final report of the project, due **Monday, December 7, 2026**. It is written as a research paper: 8 pages of body in the ACL template, then references, an appendix, and a one-page contribution statement.
 
 - [rubric.md](rubric.md): the team's own rubric. The course gives none, so this is what the report is checked against before it is submitted.
-- `final-report.pdf`: the built report. It does not exist yet; it is added on `main` once the first draft builds (see the last section).
+- `final-report.pdf`: the built report. The first copy is the preliminary draft of 2026-11-30, built on `final-report/alejandro` for its pull request; after that it is refreshed on `main` only (see the last section).
 
 ## Layout
 
@@ -15,17 +15,16 @@ The final report of the project, due **Monday, December 7, 2026**. It is written
 | File in `latex/sections/` | Section | Pages |
 |---|---|---|
 | `abstract.tex` | Abstract | – |
-| `introduction.tex` | 1 Introduction | 0.9 |
-| `related-work.tex` | 2 Related Work | 0.8 |
-| `method.tex` | 3 Method | 1.5 |
-| `setup.tex` | 4 Experimental Setup | 1.2 |
-| `results.tex` | 5 Results | 2.3 |
-| `discussion.tex` | 6 Discussion and Limitations | 0.6 |
-| `conclusion.tex` | 7 Conclusion and Future Work | 0.3 |
+| `introduction.tex` | 1 Introduction, with the related work | 1.4 |
+| `method.tex` | 2 Method | 1.5 |
+| `setup.tex` | 3 Experimental Setup | 1.2 |
+| `results.tex` | 4 Results | 2.3 |
+| `discussion.tex` | 5 Discussion and Limitations | 0.6 |
+| `conclusion.tex` | 6 Conclusion and Future Work | 0.3 |
 | `appendix.tex` | A Deviations, B Run matrix, C Cache, D Additional results, E Reproducibility | not counted |
 | `contributions.tex` | Contribution Statement | 1 |
 
-The page budgets add up to 7.6 pages, which leaves room for the teaser figure. A section that runs over its budget moves material to the appendix; it does not take pages from another section.
+The page budgets add up to 7.3 pages, which leaves room for the teaser figure. The introduction ends at the bottom of page 2, so that the Method opens page 3 under its pipeline figure; that figure is defined at the end of `introduction.tex` for this reason. A section that runs over its budget moves material to the appendix; it does not take pages from another section.
 
 ## Where the Midterm Text Went
 
@@ -34,7 +33,7 @@ The skeleton was built from the midterm report. Its prose was moved, not rewritt
 | Midterm section | Now in |
 |---|---|
 | Introduction | `introduction.tex`, with the research questions and a contributions list added |
-| Literature Review | `related-work.tex` |
+| Literature Review | `introduction.tex`, condensed into its second to fourth paragraphs; the paper-by-paper text is in the git history of `related-work.tex` |
 | Progress: Method as Implemented | `method.tex` (3.2 to 3.4); the training settings are in `setup.tex` (4.2) |
 | Progress: Data and Infrastructure | `appendix.tex` (C), with a summary in `setup.tex` (4.1) |
 | Progress: Training Runs and Tracking | `appendix.tex` (B, E) |
@@ -103,7 +102,10 @@ LaTeX Workshop rebuilds `main.pdf` on its own whenever a source file changes, on
 After merging into `main`, on an up-to-date `main`:
 
 ```bash
-cd Docs/Final-Report/latex && latexmk -pdf main.tex && cp main.pdf ../final-report.pdf
+cd Docs/Final-Report/latex && latexmk -pdf main.tex && \
+  gs -q -dNOPAUSE -dBATCH -sDEVICE=pdfwrite -dCompatibilityLevel=1.5 -dPDFSETTINGS=/prepress \
+     -dColorImageResolution=300 -dDownsampleColorImages=true -dColorImageDownsampleType=/Bicubic \
+     -dPrinted=false -sOutputFile=../final-report.pdf main.pdf
 ```
 
-Then commit `Docs/Final-Report/final-report.pdf` and push.
+Then commit `Docs/Final-Report/final-report.pdf` and push. Do not copy `main.pdf` as it is: the teaser image makes it 57 MB. Ghostscript (`gs`, which comes with MacTeX and TeX Live) resamples the images to 300 dpi, which gives a file under 1 MB with the same pages and links.

@@ -1,30 +1,49 @@
 % !TEX root = ../main.tex
 % ============================================================================
-% Budget: 0.9 page.
+% Budget: the rest of page 1 and all of page 2, so that Section 2 (Method)
+% opens page 3. Related work is part of this section; there is no separate
+% Related Work section.
 %
-% Shape: (1) why depth needs a confidence, (2) what we do, (3) the questions the
-% experiments answer, (4) the headline result in one or two sentences with
-% numbers, (5) the contributions, each pointing to a section.
-% Paragraphs 1 and 2 are carried over from the midterm report.
+% Shape: (1) the problem, (2) what existing uncertainty methods do not give,
+% (3) our approach, (4) the additional inputs, (5) the questions and the
+% protocol, (6) the headline result with numbers, (7) the contributions, each
+% pointing to a section.
+%
+% Every statement about a cited paper is taken from the literature review of
+% the midterm report, whose bib entries were checked against arXiv on
+% 2026-11-06. Papers in Docs/Papers/ are named by arXiv id.
 % ============================================================================
 \section{Introduction}
 \label{sec:intro}
 
-Depth Anything and similar models supply depth to systems that have no depth sensor. They are used in driving, robotics, augmented reality, and 3D reconstruction, usually as a drop-in component. Every pixel gets a depth value and no measure of reliability: an estimate that is wrong by thirty percent looks exactly like one that is right. The cost of that silence is highest in the conditions where camera depth is least reliable: night, rain on the lens, spray, and low sun. A confidence map lets a downstream consumer weight the depth, discard it, or fall back to another sensor.
+Monocular depth foundation models have made dense depth available to any system with a camera. Trained across many datasets with objectives that are invariant to scale and shift \citep{ranftl2020midas, ranftl2021dpt}, Depth Anything and its successor \citep{yang2024depthanything, yang2024depthanythingv2} generalize well enough to serve as drop-in components in driving, robotics, and 3D reconstruction. Their output, however, is a depth map alone: every pixel receives a value and none receives a measure of reliability, so an estimate that is wrong by thirty percent is indistinguishable from one that is correct. For a vehicle, this omission matters most where camera depth is weakest; on nuScenes, the error of self-supervised depth networks roughly doubles from day to night \citep{gasperini2023md4all}. A per-pixel confidence would let a downstream consumer weight the depth, discard it, or defer to another sensor.
 
-We train a model to predict that error without touching the depth model. A small convolutional head reads the frozen model's internal features along with its predicted depth, the temporal spread of depth across neighboring frames, a radar residual, and a radar validity mask. It outputs, per cell of a $132 \times 74$ grid, the probability that the depth there is wrong by more than a threshold; the confidence is one minus that probability. Lidar projected into the image gives the true error at the cells that receive a return, so the head learns from scattered labels and produces a dense map at inference. Training needs lidar. The design goal is that inference does not, while radar, which a production car does carry, is present in both. The heads meet that goal only in part. The temporal spread is computed with a lidar fit of the depth scale, so a head that reads it still depends on lidar; a head that leaves it out, such as the one that reads the decoder features alone, does not (Section~\ref{sec:sensors}).
+Existing uncertainty estimators do not transfer readily to a frozen public checkpoint. Predictive approaches build the estimate into the depth network or sample it: a variance output learned through the loss \citep{kendall2017uncertainties}, Monte Carlo dropout \citep{gal2016dropout}, and deep ensembles \citep{lakshminarayanan2017ensembles} all require training the network or holding several copies of it, which a single released checkpoint rules out. Post-hoc approaches leave the weights untouched and score the disagreement between the depth of an image and that of its mirror image \citep{poggi2020uncertainty}, or the gradient of that disagreement at a decoder layer \citep{hornauer2022gradient}. They use no ground truth, however, and therefore cannot learn where a particular model fails. A third line, learned failure prediction, can. ConfidNet \citep{corbiere2019confidnet} trains an auxiliary network on the features of a classifier to predict the probability it assigns to the true class, and SLURP \citep{yu2021slurp} extends the idea to regression, including monocular depth, with a side network that reads the output and the intermediate features of the main model. Such a predictor must, however, be supervised with ground-truth depth \citep{poggi2020uncertainty}.
 
-% (3) The research questions. Keep them as questions the results answer one by one.
-We ask three questions. Do the frozen decoder features carry enough information to predict the model's own error? How much do the temporal spread and radar add to them? And does the confidence hold up at night and in rain, where the depth is worst?
+Driving data supplies this supervision. In nuScenes \citep{caesar2020nuscenes}, each camera exposure is synchronized with the lidar sweep, so lidar projected into the image measures the depth error wherever a return falls. We use these measurements to train a confidence head for the frozen Depth Anything V2. The head is a convolutional network of under 100,000 parameters that reads the decoder features of the depth model and predicts, for each cell of a $132 \times 74$ grid, the probability that the relative depth error exceeds a threshold; the confidence is the complement of that probability. Lidar labels about a quarter of the cells, and the head, being convolutional, predicts for all of them. The depth model is never updated, and lidar is needed only for training: our primary model, the \emph{camera-only head}, reads the decoder features alone and requires no sensor but the camera at inference.
 
-% (4) Headline result.
-\todo{The headline result in one or two sentences, with numbers and a pointer to Table~\ref{tab:main} and Table~\ref{tab:conditions}. Say plainly which head it is and whether it needs lidar at inference.}
+A vehicle offers more evidence than a single image, and we study whether that evidence helps. Radar is the range sensor that production vehicles carry, and a growing body of work fuses it with cameras to improve depth \citep{lin2020radardepth}, 3D detection and occupancy \citep{wolters2025hydra, ma2024licrocc}, and bird's-eye-view segmentation \citep{schramm2024bevcar}. We use radar differently: not to correct the prediction, but as evidence of where it is wrong. The \emph{full head} adds three cues to the decoder features: the residual between the predicted depth and the radar returns, a comparison that \citet{lin2020radardepth} threshold to reject radar points; the predicted depth itself; and the temporal spread of the depth across neighboring frames. As implemented, the temporal spread relies on a lidar fit of the depth scale, so a head that reads it is an upper bound for a deployed system (Section~\ref{sec:sensors}). Our setting thus differs from that of ConfidNet and SLURP in its frozen foundation model, its sparse lidar labels, and its radar and temporal inputs.
 
-% (5) Contributions. Three bullets, each a thing a reader can check in the named
-% section. Rewrite once the results are final; drop any bullet the results do not support.
-Our contributions are:
+% The three questions. Section 5 (Discussion) answers them one by one in the same words.
+We ask three questions. Do the frozen decoder features carry enough information to predict the model's own error? What do the temporal spread and radar add to them? And does the confidence hold at night and in rain, where the depth is least reliable? We answer them on the nuScenes validation split with the sparsification protocol of \citet{poggi2020uncertainty}, whose summary statistic, the area under the sparsification error curve (AUSE; \citealp{ilg2018uncertainty}), measures how far a confidence ranking is from the ranking by true error. Results are reported for day, rain, and night scenes \citep{schramm2024bevcar} with intervals bootstrapped over scenes.
+
+% Headline result. Every number is in Table 3 or Table 4 (rubric gate 1).
+The camera-only head attains an AUSE of 0.0280 against 0.0630 for flip disagreement, a reduction of 55.5\%, and recovers 73.5\% of the gain of an oracle over a random ordering (Table~\ref{tab:main}), with the lower AUSE in all 150 validation scenes. The additional inputs of the full head lower the AUSE by less than 1\%, so the decoder features carry the signal. The head outperforms flip disagreement in each condition and ranks errors as well in rain as by day, but at night its AUSE doubles and its rejection AUROC falls from 0.851 to 0.764 (Table~\ref{tab:conditions}).
+
+% The pipeline figure of Section 2 (Method). A two-column float appears on the page
+% after the one where it is read, so it is defined here, on page 2, to land at the
+% top of page 3 above the Method heading. Move it back into method.tex if the
+% introduction ever ends before page 2 does.
+\begin{figure*}[t]
+  \centering
+  \resizebox{\textwidth}{!}{\input{figures/pipeline}}
+  \caption{Overview of the pipeline. Orange: raw nuScenes data. Violet: computed once per image when the cache is built. Cyan: cached arrays. Green: an input group of the head, which a run can disable (Table~\ref{tab:input-ablation}). Yellow: the lidar-derived labels and the loss. Lidar is never an input channel; the dashed arrow marks its one indirect use, the fit with which the temporal spread lifts each cell to a 3D point.}
+  \label{fig:pipeline}
+\end{figure*}
+
+In summary, our contributions are:
 \begin{itemize}[leftmargin=*, itemsep=1pt, topsep=2pt]
-  \item A confidence head for a frozen depth foundation model, trained on error labels from projected lidar with no change to the depth model (Section~\ref{sec:method}). \todo{Confirm wording.}
-  \item An input study of 18 trained heads that separates what the decoder features, the predicted depth, the temporal spread, and radar each contribute (Sections~\ref{sec:input-ablation} and~\ref{sec:design-ablation}). \todo{Add the finding in a clause.}
-  \item An evaluation by sparsification on the nuScenes validation split, overall and for day, rain, and night, against flip disagreement and other scores that need no training, with intervals over scenes (Sections~\ref{sec:main} and~\ref{sec:conditions}). \todo{Add the finding in a clause, including any negative result.}
+  \item A confidence head for a frozen depth foundation model, supervised with error labels from projected lidar and requiring only the camera at inference (Section~\ref{sec:method}).
+  \item An input study of 18 trained heads that isolates the contributions of the decoder features, the predicted depth, the temporal spread, and radar (Section~\ref{sec:input-ablation} and Appendix~\ref{sec:design-ablation}): the features carry the signal, the temporal spread helps marginally at night, and radar yields no measurable gain.
+  \item A sparsification-based evaluation on nuScenes by day, in rain, and at night, against flip disagreement and single-cue heads, with scene-level confidence intervals (Sections~\ref{sec:main} and~\ref{sec:conditions}). It also shows that the predicted depth alone closes 86\% of the gap between flip disagreement and the camera-only head.
 \end{itemize}
