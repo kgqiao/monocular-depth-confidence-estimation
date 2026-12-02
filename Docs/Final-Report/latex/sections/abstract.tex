@@ -1,0 +1,19 @@
+% !TEX root = ../main.tex
+% ============================================================================
+% Written last, once the numbers of Section 5 are final.
+%
+% Shape (150 to 200 words): problem (1 sentence), approach (1 to 2), setup (1),
+% headline numbers (2 to 3), what they mean (1).
+% Rubric gate 1: every claim here points to a number, table, or figure in the body.
+% ============================================================================
+\begin{abstract}
+Monocular depth models such as Depth Anything V2 return a depth map and no indication of which values to trust.
+\href{https://huggingface.co/csci566-depthconf/confhead}{We train a convolutional head} on the decoder features of the frozen depth model.
+The head outputs a confidence map: the probability that the depth error in that image cell exceeds a fixed threshold.
+Labels come from lidar projected into the camera image and inference needs only the camera.
+On the nuScenes validation split, this camera-only head ranks depth errors with a 56\% lower sparsification error (AUSE) than the flip-disagreement baseline.
+It beats that baseline by day, in rain, and at night, although night remains hardest, with about twice the ranking error of day.
+Adding the predicted depth, the temporal spread of depth across frames, and radar as inputs improves the ranking only marginally: the decoder features carry the signal.
+A consumer can thus discard unreliable depth from the camera alone.%
+\footnote{Code: \href{https://github.com/kgqiao/monocular-depth-confidence-estimation}{github.com/kgqiao/\\monocular-depth-confidence-estimation}}
+\end{abstract}

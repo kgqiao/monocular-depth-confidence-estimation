@@ -1,0 +1,16 @@
+% !TEX root = ../main.tex
+% ============================================================================
+% Budget: 0.3 page.
+%
+% Three or four sentences that restate what was shown, with the one or two
+% numbers a reader should remember, and nothing that Section 5 does not
+% support (rubric gate 1). Then the future work, each item with the reason it
+% is the next step. The two future-work items below are carried over from the
+% midterm plan ("Dropped from the Plan").
+% ============================================================================
+\section{Conclusion and Future Work}
+\label{sec:conclusion}
+
+A convolutional head of under 100,000 weights on the frozen decoder features of Depth Anything V2 predicts where the depth is wrong from the camera alone. On the nuScenes validation split it ranks depth errors with a 55.5\% lower AUSE than flip disagreement and recovers 73.5\% of an oracle's gain, with the lower AUSE in all 150 scenes. Across 18 trained heads, the features carry the signal: the predicted depth, the temporal spread, and radar together change the AUSE by under 1\%, although the depth channel alone already explains most of the gain. The confidence is as good in rain as by day and clearly worse at night, where its AUSE doubles.
+
+\paragraph{Future work.} Two parts of the original plan remain. The first is a second dataset with fog and snow, Seeing Through Fog \citep{bijelic2020seeing} or the Zenseact Open Dataset \citep{alibeigi2023zod}, to test whether a head trained on nuScenes transfers to weather it has not seen. The second is a downstream consumer in 3D: weighting the camera-to-voxel lift of an occupancy network by the confidence map and measuring the mean intersection over union on Occ3D \citep{tian2023occ3d}. The results add two steps. The night gap is the largest loss we measured, and the 15 night scenes of the validation split are too few to study it, so night data comes first. And since the threshold of the label moves the AUSE more than any input but the features, a continuous target in place of the threshold is the natural next head.
