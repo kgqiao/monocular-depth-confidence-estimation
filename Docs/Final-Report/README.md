@@ -95,7 +95,7 @@ The result is `latex/main.pdf`, which git ignores.
 
 LaTeX Workshop rebuilds `main.pdf` on its own whenever a source file changes, once it has built the report once (its `latex-workshop.latex.autoBuild.run` setting, `onFileChange` by default).
 
-`main.tex` uses the `review` option of the template, which prints line numbers; the rubric review cites them. For the submitted copy, change `review` to `preprint`.
+`main.tex` uses the `preprint` option of the template, the submitted copy: page numbers and no line numbers. The draft that the team reviewed used `review`, which prints line numbers.
 
 ## Refreshing the Shared PDF (Whoever Merges a Pull Request)
 
