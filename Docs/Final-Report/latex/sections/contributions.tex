@@ -1,0 +1,23 @@
+% !TEX root = ../main.tex
+% ============================================================================
+% Owner: all. One page at most, on its own page (main.tex puts a \clearpage
+% before it). The syllabus asks for a statement of who did what, which every
+% member agrees to.
+%
+% The entries were drafted from the team roles, the commit history, and the
+% worklog. All five members read the statement and confirmed their own entry
+% (2026-12-07).
+% ============================================================================
+\section*{Contribution Statement}
+
+The team assigned three roles at the start of the project: datasets and training (Aday, Bao), evaluation (Qiao, Tawde), and coordination across the two (Arteaga).
+
+\begin{description}[leftmargin=1em, itemsep=3pt, topsep=4pt]
+  \item[Nathan Bao.] The run matrix and its guide, the configuration of the runs, the radar coverage analysis, the tracking of the runs and their upload to Hugging Face, the checkpoint catalogue and the evaluation guide, and the per-run diagrams. Report: Experimental Setup (training), Appendix B.
+  \item[Nathan Aday.] The \texttt{confhead} library: the cache of head inputs and its build on the cluster, the labels, the head, the training loop and its command-line tool, the cluster jobs, and the guides and notebooks. Downloaded nuScenes, built and repaired the trainval cache, and trained the 18 heads. Report: Method, Appendix C and E.
+  \item[Varad Jaideep Tawde.] The flip-disagreement baseline and its run on the validation split, the day, rain, and night scene lists and the audit of the condition tags, the label counts per condition, and the results table with intervals. Report: Experimental Setup (methods), Results (conditions, qualitative), Limitations.
+  \item[Katherine Qiao.] The evaluation metrics and their tests: sparsification curves, AUSE and AURG, rejection AUROC, ECE, Brier score, and reliability bins. The figures of the evaluation, the script that scores a trained head and its cluster job, and the scoring of the heads. Report: Experimental Setup (metrics), Results.
+  \item[Alejandro Arteaga.] Coordination between the training and evaluation teams. The literature review, the midterm report and the triage of its review, and the structure of this report. Report: Introduction and its related work, Discussion, Conclusion, Appendix A.
+\end{description}
+
+All five authors have read this statement and agree with it.

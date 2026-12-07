@@ -1,0 +1,93 @@
+\documentclass[11pt]{article}
+
+% "preprint" is the submitted copy: page numbers and no line numbers.
+% "review" adds line numbers, which the rubric review of the draft cited.
+% The \acl@anonymizefalse line below keeps author names visible in either.
+\usepackage[preprint]{acl}
+\makeatletter\acl@anonymizefalse\makeatother
+
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{amsmath,amssymb}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta}
+
+% ----------------------------------------------------------------------------
+% (rubric gate 6). To list them: grep -n '\\todo\|\\tbd\|\\placeholderfig' sections/*.tex
+% ----------------------------------------------------------------------------
+% Red, bracketed marker for anything still to be written or measured.
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+% A table cell whose number is not measured yet.
+\newcommand{\tbd}{\textcolor{red}{?}}
+% A framed box that holds the place of a figure: \placeholderfig{width}{height}{what goes here}
+\newcommand{\placeholderfig}[3]{\fbox{\parbox[c][#2][c]{#1}{\centering\todo{#3}}}}
+
+% Rows of a results table, written by ../figures-src/build_results.py into tables/.
+% The primitive \@@input is used because \input cannot be followed by \bottomrule in a tabular.
+\makeatletter\newcommand{\tablerows}[1]{\@@input tables/#1.tex }\makeatother
+
+% The teaser figure below the authors needs room, so shrink the default title box.
+\setlength\titlebox{3.3cm}
+
+\title{Knowing When Not to Trust Depth:\\
+Confidence Head for Monocular Depth Estimation\\
+in Self-Driving Applications}
+
+\author{Nathan Bao, Nathan Aday, Varad Jaideep Tawde, Katherine Qiao, Alejandro Arteaga}
+
+\begin{document}
+
+% Teaser. The poster's result grid: day, rain, and night frames with the flip baseline,
+% the camera-only head (m1-features-only), and the lidar check. The cache entry figure
+% (figures/cache-entry-preview.png) belongs in Appendix C.
+\makeatletter
+\g@addto@macro\@maketitle{%
+  \begin{center}
+    \includegraphics[width=\textwidth]{figures/ause-view-comparisons.png}
+    \captionof{figure}{
+      Depth confidence on three nuScenes validation frames: day, rain, and night.
+      Columns, left to right: the camera image; the flip-disagreement baseline; our camera-only head, which reads the decoder features of the frozen Depth Anything V2 and no other input; and the lidar check.
+      In the two confidence maps, green marks high confidence and red marks low confidence.
+      In the lidar check, a labeled cell is green where the depth is within $\tau = 0.10$ AbsRel of lidar and red where it is not, so a good confidence map is red where the lidar check is red.
+      The head has the lower AUSE (lower is better) in all three frames. 
+      }
+    \label{fig:teaser}
+  \end{center}
+  \vskip 0.05in}
+\makeatother
+
+\maketitle
+
+% ----------------------------------------------------------------------------
+% Body: at most 8 pages (rubric gate 8). Each section lives in its own file
+% under sections/. The page budget of each section is in its header comment
+% and in ../README.md.
+% ----------------------------------------------------------------------------
+\input{sections/abstract}
+\input{sections/introduction}   % 1  Introduction (with related work)  to the end of page 2
+\input{sections/method}         % 2  Method                     1.5 pages
+\input{sections/setup}          % 3  Experimental Setup         1.2 pages
+\input{sections/results}        % 4  Results                    2.3 pages
+\input{sections/discussion}     % 5  Discussion and Limitations 0.6 page
+\input{sections/conclusion}     % 6  Conclusion and Future Work 0.3 page
+
+\bibliography{references}
+
+% Not counted in the 8 pages.
+\appendix
+\input{sections/appendix}
+
+% One page, on its own page, agreed by all five members.
+\clearpage
+\input{sections/contributions}
+
+\end{document}

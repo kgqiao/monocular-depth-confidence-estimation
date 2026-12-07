@@ -1,0 +1,113 @@
+% !TEX root = ../main.tex
+% ============================================================================
+% Budget: 2.3 pages. Two full-width tables, one single-column table, one
+% single-column figure. The design ablations are in Appendix D. Every number, table row, and figure of this section is
+% written by ../figures-src/build_results.py from the per-image score files in
+% confhead/results/; results_numbers.md in that folder lists each number that
+% the prose quotes. Rerun the script after any change to the score files.
+% ============================================================================
+\section{Results}
+\label{sec:results}
+
+All scores are on the 35,927 scored images of the nuScenes validation split (Section~\ref{sec:protocol}). Brackets hold 95\% intervals from the bootstrap over scenes, and an interval of a difference between two methods is paired.
+
+% ----------------------------------------------------------------------------
+\subsection{Main Comparison}
+\label{sec:main}
+
+\textbf{A head that reads only the frozen decoder features ranks depth errors far better than flip disagreement, and it recovers about three quarters of what an oracle would.} Table~\ref{tab:main} compares the methods on all validation images. The camera-only head \texttt{m1-features-only} has an AUSE of 0.0280 against 0.0630 for flip disagreement, a paired difference of $-0.0350$ [$-0.0368$, $-0.0331$], which is 55.5\% [53.7, 57.3] lower. Its rejection AUROC is 0.843 against 0.710. The sum of AUSE and AURG is the area between the random order and the oracle, 0.1059 in AbsRel, and is the same for every method. Of that area the head recovers 73.5\% [72.2, 74.8] and flip disagreement 40.5\% [39.2, 42.0]. The advantage does not rest on a few easy scenes: the head has the lower mean AUSE in every one of the 150 validation scenes (Figure~\ref{fig:scene-scatter}) and in 97.8\% of the images.
+
+\textbf{Lidar at inference buys almost nothing.} The head with all 68 inputs, which uses the lidar fit through the temporal spread, lowers the AUSE of the camera-only head by 0.0002 [0.0000, 0.0004], under 1\% of its value. The remaining distance to the oracle, 0.0280, is over a hundred times that gain, so the limit of these heads is not the choice of input (Section~\ref{sec:input-ablation}).
+
+\textbf{A single depth channel is already a strong score.} A head that sees only the normalized disparity of each cell, and so can learn little more than which depths are unreliable, reaches an AUSE of 0.0329. That closes 86\% of the gap between flip disagreement and the camera-only head. The decoder features add the rest, 0.0049 [0.0042, 0.0056], and the interval excludes zero, but most of what the confidence expresses on this dataset is a prior over depth. The comparison with flip disagreement is also not between equals: every head is trained on lidar labels from the same sensor setup, and flip disagreement is trained on nothing.
+
+\begin{table*}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}l l c c c c c c@{}}
+    \toprule
+    \textbf{Method or head} & \textbf{Reads} & \textbf{Lidar} & \textbf{AUSE} $\downarrow$ & \textbf{AURG} $\uparrow$ & \textbf{AUROC} $\uparrow$ & \textbf{ECE} $\downarrow$ & \textbf{Brier} $\downarrow$ \\
+    \midrule
+    \tablerows{main}
+    \bottomrule
+  \end{tabular}
+  \caption{All methods on the nuScenes validation split: the same 35,927 images and 88,841,189 labeled cells for every row, with 95\% intervals from a bootstrap over the 150 scenes. AUSE and AURG are in units of AbsRel. ``Lidar'' marks the heads that use the lidar fit of the depth scale at inference (Section~\ref{sec:sensors}); such a head is an upper bound for a deployed system. The ECE and the Brier score are of the raw output of a head; flip disagreement is not a probability and has neither.}
+  \label{tab:main}
+\end{table*}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/scene-scatter.pdf}
+  \caption{Mean AUSE of each of the 150 validation scenes under flip disagreement (horizontal) and under the camera-only head \texttt{m1-features-only} (vertical). A scene below the dashed line is ranked better by the head. All 150 are below it. Night scenes lie to the upper right: both methods are worse there.}
+  \label{fig:scene-scatter}
+\end{figure}
+
+% ----------------------------------------------------------------------------
+\subsection{Adverse Conditions}
+\label{sec:conditions}
+
+\textbf{The head beats flip disagreement by day, in rain, and at night, but at night its own ranking is clearly worse.} Table~\ref{tab:conditions} splits the scores by condition. The AUSE of the camera-only head is below that of flip disagreement by 0.0313 by day, 0.0419 in rain, and 0.0505 at night, and none of the three paired intervals comes near zero. In relative terms the reduction is 54.9\% by day, 63.2\% in rain, and 49.8\% [44.7, 54.4] at night.
+
+\textbf{Rain does not hurt the head.} Its AUSE in rain differs from its AUSE by day by $-0.0013$ [$-0.0045$, $0.0018$], and its AUROC by $0.004$ [$-0.009$, $0.016$]. Flip disagreement does degrade in rain, by 0.0092 [0.0030, 0.0151] in AUSE, which is why the margin of the head is widest there. The depth itself is no worse in rain on the labeled cells: 34.6\% of them exceed $\tau$, against 34.8\% by day (Table~\ref{tab:labelcounts}).
+
+\textbf{Night is the hard case.} The AUSE of the head at night is 0.0508, about twice its value by day, a difference of 0.0251 [0.0209, 0.0298]. Part of that comes from the depth and not from the head. AUSE is in units of AbsRel, and at night 57.4\% of the labeled cells are wrong, so the area between the random order and the oracle grows from 0.1014 to 0.1483 and there is more error to misplace. Two scores that do not grow with the error still fall. The share of the oracle's gain that the head recovers drops from 74.6\% [73.0, 76.0] by day to 65.7\% [61.6, 69.1] at night, and the AUROC from 0.851 to 0.764, a difference of $-0.087$ [$-0.113$, $-0.064$]. The confidence therefore holds its advantage at night and loses part of its quality. With 15 night scenes the intervals are wide, but they separate night from day on every score.
+
+\begin{table*}[t]
+  \centering
+  \small
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}l l c c c c@{}}
+    \toprule
+    \textbf{Condition} & \textbf{Method} & \textbf{AUSE} $\downarrow$ & \textbf{AUSE minus flip} & \textbf{AURG} $\uparrow$ & \textbf{AUROC} $\uparrow$ \\
+    \midrule
+    \tablerows{conditions}
+    \bottomrule
+  \end{tabular}
+  \caption{Scores by condition on the validation split, with 95\% intervals from a bootstrap over the scenes of each condition (their number is in parentheses). ``Features only'' is \texttt{m1-features-only}, which needs no sensor but the camera; ``all inputs'' is \texttt{run-v1-radar}, which uses the lidar fit at inference. ``AUSE minus flip'' is the paired difference from flip disagreement on the same images. Table~\ref{tab:labelcounts} gives the images and labels behind each condition.}
+  \label{tab:conditions}
+\end{table*}
+
+% ----------------------------------------------------------------------------
+\subsection{Which Inputs Matter}
+\label{sec:input-ablation}
+
+Table~\ref{tab:input-ablation} gives the AUSE of each input ablation and its paired difference from the baseline with all inputs, in units of $10^{-4}$. The repeat of the baseline differs from it by $+0.4$ [$-0.6$, $+1.4$], which sets the scale of training noise.
+
+\textbf{The decoder features carry the signal.} Removing them raises the AUSE by 37.5 [32.0, 43.3], or 13\%, the largest cost of removing any one input group. Reading them alone costs 2.1 [0.2, 4.1], under 1\%.
+
+\textbf{The temporal spread helps only at night, and only slightly.} Without it the AUSE rises by 2.3 [0.7, 3.9] over all images. By day the change is inside its interval, $+1.2$ [$-0.8$, $+3.0$]; at night it is $+10.0$ [$+4.2$, $+15.5$], which is 2\% of the night AUSE. As a single cue the temporal spread is the weakest input, behind the depth channel by 43 [35, 51]. A cue that needs the lidar fit and four more passes of the backbone does not earn its cost here.
+
+\textbf{The depth channel and radar add nothing measurable to the features.} Removing the depth channel changes the AUSE by $-0.6$ [$-2.3$, $+1.1$]: what the channel offers on its own (Section~\ref{sec:main}) the features already hold. Removing radar changes it by $+0.5$ [$-0.7$, $+1.7$], the same as the repeat. The sparsity of radar predicts this. On the mini split an image receives about 150 radar returns over five sweeps, against 3,613 lidar points, and without elevation a radar point can project onto another surface than the one it measured (Appendix~\ref{app:cache}). A tie over all labeled cells leaves open whether the head uses radar where a return exists; we did not score the radar-valid cells on their own.
+
+\textbf{No design choice changes these conclusions.} Ten further runs each change one setting of the baseline (Appendix~\ref{sec:design-ablation}). Every radar setting, another seed, and training on a quarter of the data stay within $1.5 \times 10^{-4}$ of its AUSE, about 0.5\%. Only the label threshold moves it: training at $\tau = 0.05$ raises the AUSE by 12.3 [10.0, 14.6], or 4\%, and training at $\tau = 0.2$ lowers it by 3.4 [1.1, 5.9].
+
+\begin{table}[t]
+  \centering
+  \footnotesize
+  \setlength{\tabcolsep}{2pt}
+  \resizebox{\columnwidth}{!}{%
+  \begin{tabular}{@{}l c c c c c r@{}}
+    \toprule
+    \textbf{Run} & \textbf{F} & \textbf{D} & \textbf{T} & \textbf{R} & \textbf{AUSE} $\downarrow$ & \textbf{$\Delta$AUSE} ($10^{-4}$) \\
+    \midrule
+    \tablerows{input-ablation}
+    \bottomrule
+  \end{tabular}}
+  \caption{The input ablation on all validation images. A dot marks an input group that a run reads: decoder features (F), depth channel (D), temporal spread (T), radar residual and validity (R). $\Delta$AUSE is the paired difference from the baseline \texttt{run-v1-radar} with its 95\% interval over scenes. The second row repeats the baseline with the same settings.}
+  \label{tab:input-ablation}
+\end{table}
+
+% ----------------------------------------------------------------------------
+\subsection{Calibration}
+\label{sec:calibration}
+
+\textbf{The raw output ranks better than it calibrates.} The ECE of the camera-only head is 0.126 [0.123, 0.129] over all images: 0.124 by day, 0.125 in rain, and 0.149 at night, where it is higher by 0.026 [0.013, 0.039]. Its Brier score is 0.150, against 0.234 for a constant prediction at the share of wrong cells, so the probabilities are informative but should not be read as error rates. These are scores of the raw output. The class weight of the loss raises every logit by $\ln w_+$ (Section~\ref{sec:head}), which pushes the predicted probability of an error up and the confidence down. The evaluation stores scores per image and not per cell, so we report neither the ECE after removing that shift nor a reliability diagram, and we cannot say how much of the 0.126 the shift explains. The ECE is also averaged over images, which counts an offset that differs from image to image as miscalibration and is therefore no lower than an ECE pooled over cells. The rankings of Sections~\ref{sec:main} to~\ref{sec:input-ablation} are unaffected, since a shift of the logit keeps the order of the cells.
+
+% ----------------------------------------------------------------------------
+\subsection{Qualitative Results and Failure Cases}
+\label{sec:qualitative}
+
+\textbf{The head marks distance and darkness; flip disagreement marks asymmetry.} Figure~\ref{fig:teaser} shows one frame per condition. In each, the head is confident on the near road and on the vehicle ahead, and it withdraws its confidence toward the horizon, on distant buildings, and at night in the unlit upper half of the image, which is where the lidar check finds the errors. Flip disagreement is confident wherever the two passes agree, including the sky and the dark, and it is noisy on the road surface. The head also predicts where there is no lidar, such as the sky; those cells are not scored.
+
+\textbf{The failures concentrate at night and in the side cameras.} Flip disagreement has the lower AUSE in 2.2\% of the images: 1.8\% by day, 1.7\% in rain, and 6.0\% at night. In those images 52\% of the labeled cells are wrong, against 37\% over all images, so the head loses where most of the depth has failed and little is left to rank. By camera, the head loses in 0.3\% of the front images and in 2.3\% to 3.7\% of the images of the four side cameras, where its AUSE is 0.032 to 0.034 against 0.014 in front; we did not study why the side views are harder. We show no failure frame: the three frames of Figure~\ref{fig:teaser} are front-camera successes, each with an AUSE below the mean of its condition.
